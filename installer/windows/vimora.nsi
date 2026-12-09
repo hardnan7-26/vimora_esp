@@ -1,4 +1,4 @@
-﻿; Vimora installer for Windows (NSIS 3) — builds on Linux too (`makensis`), no Windows needed.
+; Vimora installer for Windows (NSIS 3) — builds on Linux too (`makensis`), no Windows needed.
 ;
 ; Two programs, one installer: the teacher program and the student program. Everything goes into
 ; one folder, C:\Program Files (x86)\Vimora (fixed, no folder page).
@@ -119,6 +119,11 @@ LangString UnFrozen ${LANG_RUSSIAN} "Компьютер заморожен. За
 LangString UnFrozen ${LANG_ENGLISH} "This computer is frozen. The freeze is off now: Vimora removes itself after the restart."
 LangString UnFrozen ${LANG_SPANISH} "Este equipo está congelado. La congelación ya está desactivada: Vimora se eliminará solo después de reiniciar."
 
+LangString UpdateDetected ${LANG_UZBEK} "Vimora allaqachon o'rnatilgan. Yangilash amalga oshiriladi."
+LangString UpdateDetected ${LANG_RUSSIAN} "Vimora уже установлен. Будет выполнено обновление."
+LangString UpdateDetected ${LANG_ENGLISH} "Vimora is already installed. An update will be performed."
+LangString UpdateDetected ${LANG_SPANISH} "Vimora ya está instalado. Se realizará una actualización."
+
 ; --- start-up: command line, then Vimora's own setup window ------------------------------------
 Function .onInit
   StrCpy $Role "student"
@@ -223,6 +228,19 @@ Function RolePageLeave
     StrCpy $Role "student"
   ${EndIf}
   StrCpy $Launch "1"
+
+  ; Detectar si ya existe una instalación y mostrar mensaje de actualización
+  ${If} $Role == "student"
+    ${If} ${FileExists} "$INSTDIR\vimora-student.exe"
+      MessageBox MB_ICONINFORMATION|MB_OK "$(UpdateDetected)"
+    ${ElseIf} ${FileExists} "$INSTDIR\vimora-client.exe"
+      MessageBox MB_ICONINFORMATION|MB_OK "$(UpdateDetected)"
+    ${EndIf}
+  ${Else}
+    ${If} ${FileExists} "$INSTDIR\vimora-teacher.exe"
+      MessageBox MB_ICONINFORMATION|MB_OK "$(UpdateDetected)"
+    ${EndIf}
+  ${EndIf}
 FunctionEnd
 
 ; --- install -------------------------------------------------------------------------------------
