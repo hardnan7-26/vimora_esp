@@ -1,4 +1,4 @@
-; Vimora installer for Windows (NSIS 3) — builds on Linux too (`makensis`), no Windows needed.
+﻿; Vimora installer for Windows (NSIS 3) — builds on Linux too (`makensis`), no Windows needed.
 ;
 ; Two programs, one installer: the teacher program and the student program. Everything goes into
 ; one folder, C:\Program Files (x86)\Vimora (fixed, no folder page).

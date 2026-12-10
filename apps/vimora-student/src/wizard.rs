@@ -150,6 +150,10 @@ fn t(l: Lang, key: &str) -> &'static str {
         ("s_install", Lang::Ru) => "Установка",
         ("s_install", Lang::En) => "Install",
         ("s_install", Lang::Es) => "Instalación",
+        ("clean_ask", Lang::Uz) => "Avvalgi dastur o'chiriladi, bog'lanish saqlanadi.",
+        ("clean_ask", Lang::Ru) => "Старая программа будет удалена, привязка сохранится.",
+        ("clean_ask", Lang::En) => "The previous program is removed first; the pairing is kept.",
+        ("clean_ask", Lang::Es) => "Se elimina la versión anterior; se conserva la vinculación.",
         ("clean", Lang::Uz) => "Toza o'rnatish",
         ("clean", Lang::Ru) => "Чистая установка",
         ("clean", Lang::En) => "Clean install",
@@ -422,7 +426,11 @@ impl Wizard {
                             self.step = Step::Language;
                         }
                         let role = self.role;
+                        let clean_msg = if self.clean { t(l, "clean_ask") } else { "" };
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if self.clean {
+                                ui.label(clean_msg);
+                            }
                             ui.add_enabled_ui(role.is_some(), |ui| {
                                 if vimora_ui::button(
                                     ui,
