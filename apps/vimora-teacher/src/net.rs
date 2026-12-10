@@ -1180,6 +1180,11 @@ async fn session(
     // was removed when its successor came).
     if h.students.remove(&id).is_some() {
         h.log(Level::Info, tf!("{v0} uzildi", v0 = info.label()));
+        // The reason (a timeout, a network change, a decode error…) is what tells a lost
+        // computer apart from a bug: keep it in the teacher's log next to the message.
+        if let Err(e) = &result {
+            h.log(Level::Info, format!("{}: {e:#}", info.label()));
+        }
     }
     result
 }

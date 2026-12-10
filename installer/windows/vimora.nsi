@@ -81,6 +81,8 @@ Var Launch
 Var ExeName     ; the student program's file name (old name when updated in place)
 Var InPlace
 Var SwapOk      ; "1" when a SYSTEM task put the staged student program in place
+Var CleanInstall ; "1" when the old version is removed before installing (reinstalación limpia)
+Var CleanRestore ; "1" when the config backup made before the clean install must be put back
 Var ByTeacher
 Var RadioStudent
 Var RadioTeacher
@@ -128,6 +130,10 @@ LangString SwapFailed ${LANG_UZBEK} "Dasturni almashtirib bo'lmadi: Vimora hali 
 LangString SwapFailed ${LANG_RUSSIAN} "Не удалось заменить программу: возможно, Vimora ещё запущена. Закройте Vimora и запустите установщик снова."
 LangString SwapFailed ${LANG_ENGLISH} "Could not replace the program: Vimora may still be running. Close Vimora and run the installer again."
 LangString SwapFailed ${LANG_SPANISH} "No se pudo reemplazar el programa: puede que Vimora siga abierto. Cierra Vimora y vuelve a ejecutar el instalador."
+LangString CleanAsk ${LANG_UZBEK} "Avvalgi Vimora o'chirib, qaytadan o'rnatilsinmi? (juftlik saqlanadi)"
+LangString CleanAsk ${LANG_RUSSIAN} "Удалить предыдущую Vimora и установить заново? (сопряжение сохранится)"
+LangString CleanAsk ${LANG_ENGLISH} "Remove the previous Vimora and install it again? (pairing is kept)"
+LangString CleanAsk ${LANG_SPANISH} "¿Eliminar la Vimora anterior y reinstalar de cero? (se conserva la vinculación)"
 
 ; --- start-up: command line, then Vimora's own setup window ------------------------------------
 Function .onInit
@@ -163,6 +169,11 @@ Function .onInit
   ${GetOptions} $R0 "/LAUNCH" $R1
   ${IfNot} ${Errors}
     StrCpy $Launch "1"
+  ${EndIf}
+  ClearErrors
+  ${GetOptions} $R0 "/CLEAN" $R1
+  ${IfNot} ${Errors}
+    StrCpy $CleanInstall "1"
   ${EndIf}
   ClearErrors
   ${GetOptions} $R0 "/VERYSILENT" $R1
@@ -234,6 +245,18 @@ Function RolePageLeave
   ${EndIf}
   StrCpy $Launch "1"
 
+  ; Reinstalación limpia: primero se quita la versión anterior (a petición del usuario).
+  ${If} ${FileExists} "$INSTDIR\vimora-student.exe"
+  ${OrIf} ${FileExists} "$INSTDIR\vimora-client.exe"
+  ${OrIf} ${FileExists} "$INSTDIR\vimora-teacher.exe"
+    StrCpy $CleanInstall "0"
+    MessageBox MB_YESNO|MB_ICONQUESTION "$(CleanAsk)" /SD IDNO IDYES clean_yes
+    Goto clean_no
+    clean_yes:
+      StrCpy $CleanInstall "1"
+    clean_no:
+  ${EndIf}
+
   ; Detectar si ya existe una instalación y mostrar mensaje de actualización
   ${If} $Role == "student"
     ${If} ${FileExists} "$INSTDIR\vimora-student.exe"
@@ -277,6 +300,9 @@ Function InstallStudent
       StrCpy $ExeName "vimora-client.exe"
       StrCpy $InPlace "1"
     ${EndIf}
+  ${EndIf}
+  ${If} $CleanInstall == "1"
+    Call CleanPreviousInstall
   ${EndIf}
   SetOutPath "$INSTDIR"
   ; Keep the watchdog from restarting the old service while files are swapped.
@@ -343,6 +369,9 @@ Function InstallStudent
   Pop $0
   nsExec::Exec '"$SYSDIR\schtasks.exe" /run /tn "Vimora Service"'
   Pop $0
+  ${If} $CleanRestore == "1"
+    Call RestorePreviousConfig
+  ${EndIf}
   ; The program registers itself: service, sign-in start, firewall, update checks, the files
   ; folder and its (hidden) entry in the program list.
   !insertmacro Step "setup"
@@ -447,6 +476,51 @@ Function RemoveLegacyStudent
   ${Else}
     RMDir /r /REBOOTOK "${LEGACY}"
   ${EndIf}
+FunctionEnd
+
+; Reinstalación limpia: guarda la configuración, pasa el desinstalador de la versión anterior
+; (silencioso, con /BYTEACHER) y borra lo que quede. La configuración se repone al final, así
+; el PC sigue vinculado a su profesor.
+Function CleanPreviousInstall
+  ReadEnvStr $0 ProgramData
+  RMDir /r "$TEMP\vimora-config-backup"
+  ${If} $0 != ""
+    CreateDirectory "$TEMP\vimora-config-backup"
+    nsExec::ExecToLog '"$SYSDIR\robocopy.exe" "$0\Vimora" "$TEMP\vimora-config-backup" /E /NFL /NDL /NJH /NJS /NP'
+    Pop $0
+  ${EndIf}
+  ${If} ${FileExists} "$INSTDIR\uninstall.exe"
+    DetailPrint "clean install: removing the previous version"
+    nsExec::Exec '"$INSTDIR\uninstall.exe" /S /BYTEACHER'
+    Pop $0
+    ; The uninstaller starts a copy of itself and returns at once: wait for the program files
+    ; to go away (30 s at most).
+    StrCpy $1 0
+    ${Do}
+      Sleep 1000
+      IntOp $1 $1 + 1
+      ${IfNot} ${FileExists} "$INSTDIR\vimora-student.exe"
+      ${AndIfNot} ${FileExists} "$INSTDIR\vimora-client.exe"
+        ${Break}
+      ${EndIf}
+    ${LoopUntil} $1 >= 30
+  ${EndIf}
+  ; Anything the uninstaller could not delete (a locked file, a scanner) goes now.
+  RMDir /r "$INSTDIR"
+  StrCpy $CleanRestore "1"
+FunctionEnd
+
+; Puts back the configuration saved by CleanPreviousInstall (service.json keeps the pairing).
+Function RestorePreviousConfig
+  ReadEnvStr $0 ProgramData
+  ${If} $0 != ""
+    ${If} ${FileExists} "$TEMP\vimora-config-backup\service.json"
+      nsExec::ExecToLog '"$SYSDIR\robocopy.exe" "$TEMP\vimora-config-backup" "$0\Vimora" /E /NFL /NDL /NJH /NJS /NP'
+      Pop $0
+    ${EndIf}
+  ${EndIf}
+  RMDir /r "$TEMP\vimora-config-backup"
+  StrCpy $CleanRestore "0"
 FunctionEnd
 
 Function InstallTeacher
