@@ -123,6 +123,10 @@ LangString UpdateDetected ${LANG_UZBEK} "Vimora allaqachon o'rnatilgan. Yangilas
 LangString UpdateDetected ${LANG_RUSSIAN} "Vimora уже установлен. Будет выполнено обновление."
 LangString UpdateDetected ${LANG_ENGLISH} "Vimora is already installed. An update will be performed."
 LangString UpdateDetected ${LANG_SPANISH} "Vimora ya está instalado. Se realizará una actualización."
+LangString SwapFailed ${LANG_UZBEK} "Dasturni almashtirib bo'lmadi: Vimora hali ochiq bo'lishi mumkin. Vimorani yoping va o'rnatuvchini qayta ishga tushiring."
+LangString SwapFailed ${LANG_RUSSIAN} "Не удалось заменить программу: возможно, Vimora ещё запущена. Закройте Vimora и запустите установщик снова."
+LangString SwapFailed ${LANG_ENGLISH} "Could not replace the program: Vimora may still be running. Close Vimora and run the installer again."
+LangString SwapFailed ${LANG_SPANISH} "No se pudo reemplazar el programa: puede que Vimora siga abierto. Cierra Vimora y vuelve a ejecutar el instalador."
 
 ; --- start-up: command line, then Vimora's own setup window ------------------------------------
 Function .onInit
@@ -296,6 +300,7 @@ Function InstallStudent
   File "/oname=vimora-student.new.exe" "${BINDIR}\vimora-student.exe"
   ${If} ${Errors}
     DetailPrint "new program could not be written — keeping the installed one"
+    MessageBox MB_OK|MB_ICONSTOP "$(SwapFailed)"
   ${Else}
     ${If} ${FileExists} "$INSTDIR\$ExeName"
       ClearErrors
@@ -316,6 +321,7 @@ Function InstallStudent
         Rename "$INSTDIR\vimora-student.old-$9.exe" "$INSTDIR\$ExeName"
       ${EndIf}
       Delete "$INSTDIR\vimora-student.new.exe"
+      MessageBox MB_OK|MB_ICONSTOP "$(SwapFailed)"
     ${EndIf}
   ${EndIf}
   File "/oname=vimora.ico" "vimora.ico"
