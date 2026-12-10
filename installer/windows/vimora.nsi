@@ -1,4 +1,4 @@
-﻿; Vimora installer for Windows (NSIS 3) — builds on Linux too (`makensis`), no Windows needed.
+; Vimora installer for Windows (NSIS 3) — builds on Linux too (`makensis`), no Windows needed.
 ;
 ; Two programs, one installer: the teacher program and the student program. Everything goes into
 ; one folder, C:\Program Files (x86)\Vimora (fixed, no folder page).
@@ -76,11 +76,13 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 
 ; Diagnostic trace: every install attempt appends its steps to
 ; C:\Windows\Temp\vimora-install-trace.log (the setup window writes vimora-wizard.log next to it),
-; so an install that fails on a school PC can be diagnosed from the files alone.
+; so an install that fails on a school PC can be diagnosed from the files alone. The handle is
+; opened once with "w" in .onInit and kept open: reopening with "a" per line corrupted the file
+; when two installers overlapped.
 !macro Trace msg
-  FileOpen $R7 "$WINDIR\Temp\vimora-install-trace.log" a
-  FileWrite $R7 "${msg}$\r$\n"
-  FileClose $R7
+  ${If} $R6 != ""
+    FileWrite $R6 "${msg}$\r$\n"
+  ${EndIf}
 !macroend
 
 Var Role        ; "student" | "teacher"
@@ -151,6 +153,7 @@ Function .onInit
   StrCpy $Silent "0"
   StrCpy $Lang ""
   StrCpy $Launch "0"
+  StrCpy $R6 ""
   ${GetParameters} $R0
   ClearErrors
   ${GetOptions} $R0 "/TYPE=" $R1
@@ -211,6 +214,7 @@ Function .onInit
     SetRegView 64
     ${DisableX64FSRedirection}
   ${EndIf}
+  FileOpen $R6 "$WINDIR\Temp\vimora-install-trace.log" w
   !insertmacro Trace "onInit: role=$Role lang=$Lang silent=$Silent clean=$CleanInstall launch=$Launch"
   ; The student program also serves as the setup window and the freeze check.
   InitPluginsDir
@@ -226,6 +230,7 @@ Function .onInit
     !insertmacro Trace "onInit: setup-wizard exit=$0"
     ${If} $0 == 0
     ${OrIf} $0 == 1
+      FileClose $R6
       Quit
     ${EndIf}
   ${EndIf}
@@ -339,13 +344,40 @@ Function InstallStudent
   ; Stage the new program first: a silent update that wrote straight onto a name a running copy
   ; still held failed without a word, and the old version stayed installed.
   Delete "$INSTDIR\vimora-student.new.exe"
+  ; A write test and the free space of the destination disk: on one school PC the staged copy
+  ; could not be written and the log did not say why.
+  FileOpen $R5 "$INSTDIR\vimora-write-test.tmp" w
+  ${If} $R5 == ""
+    !insertmacro Trace "install-student: write test FAILED in $INSTDIR"
+  ${Else}
+    FileWrite $R5 "ok"
+    FileClose $R5
+    Delete "$INSTDIR\vimora-write-test.tmp"
+    !insertmacro Trace "install-student: write test ok in $INSTDIR"
+  ${EndIf}
+  nsExec::ExecToStack 'powershell -NoProfile -ExecutionPolicy Bypass -Command "[math]::Floor((Get-PSDrive C).Free/1MB)"'
+  Pop $0
+  Pop $1
+  !insertmacro Trace "install-student: C: free MB=$1"
   ClearErrors
-  File "/oname=vimora-student.new.exe" "${BINDIR}\vimora-student.exe"
+  File /nonfatal "/oname=vimora-student.new.exe" "${BINDIR}\vimora-student.exe"
+  ${If} ${Errors}
+    !insertmacro Trace "install-student: write attempt 1 FAILED; retrying after 1.2 s"
+    Sleep 1200
+    nsExec::Exec '"$SYSDIR\attrib.exe" -R "$INSTDIR\vimora-student.new.exe"'
+    Pop $0
+    Delete "$INSTDIR\vimora-student.new.exe"
+    ClearErrors
+    File /nonfatal "/oname=vimora-student.new.exe" "${BINDIR}\vimora-student.exe"
+  ${EndIf}
   ${If} ${Errors}
     DetailPrint "new program could not be written — keeping the installed one"
-    !insertmacro Trace "install-student: writing vimora-student.new.exe FAILED"
+    !insertmacro Trace "install-student: write attempt 2 FAILED; giving up"
+    FileClose $R6
+    StrCpy $R6 ""
     MessageBox MB_OK|MB_ICONSTOP "$(SwapFailed)"
   ${Else}
+    !insertmacro Trace "install-student: staged program written ok"
     ${If} ${FileExists} "$INSTDIR\$ExeName"
       ; The running copy protects itself: its guard gives only SYSTEM the right to end it,
       ; so this installer (Administrators) cannot stop it, and Windows then refuses to rename
@@ -408,6 +440,8 @@ Function InstallStudent
   ; `single.rs` ends the previous copy, so the tray and its "About" show the new version at once
   ; (an update that only replaced files left the old version on screen until the next logon).
   Exec '"$WINDIR\explorer.exe" "$INSTDIR\$ExeName"'
+  FileClose $R6
+  StrCpy $R6 ""
 FunctionEnd
 
 ; Ends every running Vimora copy from the install folders (not the setup window, which also runs
@@ -662,11 +696,20 @@ FunctionEnd
 
 Function InstallTeacher
   SetOutPath "$INSTDIR"
+  !insertmacro Trace "install-teacher: start dest=$INSTDIR clean=$CleanInstall"
+  ${If} $CleanInstall == "1"
+    Call CleanPreviousInstall
+    !insertmacro Trace "install-teacher: clean install finished"
+  ${EndIf}
   System::Call 'kernel32::GetTickCount() i .r9'
   ${If} ${FileExists} "$INSTDIR\vimora-teacher.exe"
     Rename "$INSTDIR\vimora-teacher.exe" "$INSTDIR\vimora-teacher.old-$9.exe"
   ${EndIf}
   File "${BINDIR}\vimora-teacher.exe"
+  !insertmacro Trace "install-teacher: files written"
+  ${If} $CleanRestore == "1"
+    Call RestorePreviousConfig
+  ${EndIf}
   File "/oname=vimora.ico" "vimora.ico"
   WriteUninstaller "$INSTDIR\uninstall.exe"
   ; A teacher from the previous version may still run from the renamed file: end it so the
@@ -714,6 +757,8 @@ Function InstallTeacher
   ${OrIf} $Launch == "1"
     Exec '"$WINDIR\explorer.exe" "$INSTDIR\vimora-teacher.exe"'
   ${EndIf}
+  FileClose $R6
+  StrCpy $R6 ""
 FunctionEnd
 
 ; Deletes the files earlier updates moved aside (those still running are skipped).
