@@ -289,10 +289,35 @@ Function InstallStudent
   !insertmacro Step "files"
   Call DeleteOldFiles
   System::Call 'kernel32::GetTickCount() i .r9'
-  ${If} ${FileExists} "$INSTDIR\$ExeName"
-    Rename "$INSTDIR\$ExeName" "$INSTDIR\vimora-student.old-$9.exe"
+  ; Stage the new program first: a silent update that wrote straight onto a name a running copy
+  ; still held failed without a word, and the old version stayed installed.
+  Delete "$INSTDIR\vimora-student.new.exe"
+  ClearErrors
+  File "/oname=vimora-student.new.exe" "${BINDIR}\vimora-student.exe"
+  ${If} ${Errors}
+    DetailPrint "new program could not be written — keeping the installed one"
+  ${Else}
+    ${If} ${FileExists} "$INSTDIR\$ExeName"
+      ClearErrors
+      Rename "$INSTDIR\$ExeName" "$INSTDIR\vimora-student.old-$9.exe"
+      ${If} ${Errors}
+        ; Still locked by a running agent or a scanner: end the copies and retry once.
+        nsExec::Exec '"$SYSDIR\taskkill.exe" /F /IM $ExeName'
+        Pop $0
+        Sleep 1000
+        Rename "$INSTDIR\$ExeName" "$INSTDIR\vimora-student.old-$9.exe"
+      ${EndIf}
+    ${EndIf}
+    ClearErrors
+    Rename "$INSTDIR\vimora-student.new.exe" "$INSTDIR\$ExeName"
+    ${If} ${Errors}
+      ; Put the old file back rather than leave the computer without a program.
+      ${If} ${FileExists} "$INSTDIR\vimora-student.old-$9.exe"
+        Rename "$INSTDIR\vimora-student.old-$9.exe" "$INSTDIR\$ExeName"
+      ${EndIf}
+      Delete "$INSTDIR\vimora-student.new.exe"
+    ${EndIf}
   ${EndIf}
-  File "/oname=$ExeName" "${BINDIR}\vimora-student.exe"
   File "/oname=vimora.ico" "vimora.ico"
   WriteUninstaller "$INSTDIR\uninstall.exe"
   ; The new program is in place: the service is back at once (its registrations are made
@@ -313,9 +338,10 @@ Function InstallStudent
   !insertmacro Step "done"
   nsExec::Exec '"$SYSDIR\schtasks.exe" /change /tn "Vimora Service Watchdog" /enable'
   Pop $0
-  ${If} $Launch == "1"
-    Exec '"$WINDIR\explorer.exe" "$INSTDIR\$ExeName"'
-  ${EndIf}
+  ; The old version's tray copy still runs from the renamed file: start the new program now.
+  ; `single.rs` ends the previous copy, so the tray and its "About" show the new version at once
+  ; (an update that only replaced files left the old version on screen until the next logon).
+  Exec '"$WINDIR\explorer.exe" "$INSTDIR\$ExeName"'
 FunctionEnd
 
 ; The 0.3.27 student program in C:\Program Files\Vimora (this computer was just moved here).
@@ -346,6 +372,11 @@ Function InstallTeacher
   File "${BINDIR}\vimora-teacher.exe"
   File "/oname=vimora.ico" "vimora.ico"
   WriteUninstaller "$INSTDIR\uninstall.exe"
+  ; A teacher from the previous version may still run from the renamed file: end it so the
+  ; launch below really starts the new one (the single-instance "show" would keep the old).
+  nsExec::Exec '"$SYSDIR\taskkill.exe" /F /IM vimora-teacher.exe'
+  Pop $0
+  Sleep 1000
   ; Student computers connect on TCP 47801.
   nsExec::Exec '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name="Vimora Console"'
   Pop $0

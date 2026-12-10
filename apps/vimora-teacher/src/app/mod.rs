@@ -1837,7 +1837,7 @@ fn teacher_tray(
 /// comes while the window is hidden — see `teacher_tray`). Finds this process's window by its
 /// title (every language starts with "VIMORA"), un-minimizes and raises it.
 #[cfg(windows)]
-fn show_teacher_window() {
+pub(crate) fn show_teacher_window() {
     use std::sync::atomic::AtomicIsize;
     use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::System::Threading::GetCurrentProcessId;
@@ -1850,7 +1850,11 @@ fn show_teacher_window() {
     FOUND.store(0, Ordering::SeqCst);
     let pid = unsafe { GetCurrentProcessId() };
     extern "system" fn find_ours(hwnd: HWND, lparam: isize) -> i32 {
-        if lparam != unsafe { GetWindowThreadProcessId(hwnd, std::ptr::null_mut()) } as isize {
+        // GetWindowThreadProcessId returns the *thread* id and writes the owning *process* id
+        // through the second argument — compare that one, never the return value.
+        let mut owner: u32 = 0;
+        unsafe { GetWindowThreadProcessId(hwnd, &mut owner) };
+        if owner != lparam as u32 {
             return 1; // another process's window — keep looking
         }
         let mut buf = [0u16; 64];

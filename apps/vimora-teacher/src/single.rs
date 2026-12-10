@@ -57,6 +57,10 @@ pub fn serve(listener: TcpListener, ctx: eframe::egui::Context) {
             let mut s = stream;
             let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
             if s.read_exact(&mut buf).is_ok() && &buf == b"show" {
+                // A hidden window never runs a frame, so queued egui commands would wait for a
+                // repaint that never comes: show it with Win32 right here (same as the tray).
+                #[cfg(windows)]
+                crate::app::show_teacher_window();
                 ctx.send_viewport_cmd(V::Visible(true));
                 ctx.send_viewport_cmd(V::Minimized(false));
                 ctx.send_viewport_cmd(V::Focus);

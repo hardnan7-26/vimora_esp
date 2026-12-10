@@ -3,10 +3,6 @@
 /// Text received from the teacher is already localized and must not pass
 /// through this table. Unknown languages keep the Uzbek fallback used by
 /// `layout::language()`.
-pub(crate) fn t(key: &'static str) -> &'static str {
-    at(crate::layout::language(), key)
-}
-
 pub(crate) fn at(lang: &str, key: &'static str) -> &'static str {
     use Key::*;
 

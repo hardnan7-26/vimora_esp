@@ -37,7 +37,7 @@ windows-sys.workspace = true
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 x11rb.workspace = true
 
-[target.'cfg(windows)'.build-dependencies]
+[build-dependencies]
 winresource = "0.1"
 
 # Ubuntu/Debian package: `cargo deb -p vimora-student` → vimora-student_<v>_amd64.deb
