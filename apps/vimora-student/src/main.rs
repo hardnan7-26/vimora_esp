@@ -21,6 +21,7 @@ mod desktop;
 mod devices;
 mod firewall;
 mod guard;
+mod i18n;
 mod inputlock;
 mod kiosk;
 mod layout;

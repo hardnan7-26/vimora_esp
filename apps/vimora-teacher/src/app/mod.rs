@@ -239,9 +239,12 @@ impl TeacherApp {
                 // Dev aid: a confirmation over an open drawer (stacking test).
                 app.dev_open = Some(app.net_dialog(NetTab::Domains));
                 app.confirm = Some(Confirm {
-                    title: "VIMORA o'chirilsinmi?".into(),
-                    text: "VIMORA \"PC-1\" kompyuteridan butunlay o'chiriladi.".into(),
-                    yes: "O'chirish".into(),
+                    title: tr("VIMORA o'chirilsinmi?").to_string(),
+                    text: tf!(
+                        "VIMORA \"{name}\" kompyuteridan butunlay o'chiriladi.",
+                        name = "PC-1".to_string()
+                    ),
+                    yes: tr("O'chirish").to_string(),
                     no: tr("Bekor qilish").to_string(),
                     action: ConfirmAction::DeleteRoom(String::new()),
                 });

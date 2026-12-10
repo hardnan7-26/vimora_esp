@@ -12,6 +12,9 @@ use vimora_ui::icons;
 #[cfg(not(windows))]
 use vimora_ui::ThemeMode;
 
+use crate::i18n::at;
+use crate::layout::language;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum OverlayCmd {
     Lock {
@@ -97,9 +100,10 @@ pub fn run() -> anyhow::Result<()> {
                 vimora_core::pin::hash(&salt, &code),
                 code.len() as u8,
             ));
+            let lang = language();
             sh.mode = Mode::Lock {
-                title: "Diqqat! Ekran qulflangan".into(),
-                message: "Iltimos, o'qituvchini tinglang.".into(),
+                title: at(&lang, "screen_locked").into(),
+                message: at(&lang, "listen_to_teacher").into(),
             };
         } else {
             spawn_stdin_reader(shared.clone(), || {});
@@ -142,9 +146,10 @@ pub fn run() -> anyhow::Result<()> {
                         vimora_core::pin::hash(&salt, code),
                         code.len() as u8,
                     ));
+                    let lang = language();
                     sh.mode = Mode::Lock {
-                        title: "Diqqat! Ekran qulflangan".into(),
-                        message: "Iltimos, o'qituvchini tinglang.".into(),
+                        title: at(&lang, "screen_locked").into(),
+                        message: at(&lang, "listen_to_teacher").into(),
                     };
                     if let Ok(t) = std::env::var("VIMORA_OVERLAY_TYPE") {
                         entered = t;
