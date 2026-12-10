@@ -80,6 +80,7 @@ Var Lang        ; "uz" | "ru" | "en" | "es" | ""
 Var Launch
 Var ExeName     ; the student program's file name (old name when updated in place)
 Var InPlace
+Var SwapOk      ; "1" when a SYSTEM task put the staged student program in place
 Var ByTeacher
 Var RadioStudent
 Var RadioTeacher
@@ -303,25 +304,34 @@ Function InstallStudent
     MessageBox MB_OK|MB_ICONSTOP "$(SwapFailed)"
   ${Else}
     ${If} ${FileExists} "$INSTDIR\$ExeName"
-      ClearErrors
-      Rename "$INSTDIR\$ExeName" "$INSTDIR\vimora-student.old-$9.exe"
-      ${If} ${Errors}
-        ; Still locked by a running agent or a scanner: end the copies and retry once.
-        nsExec::Exec '"$SYSDIR\taskkill.exe" /F /IM $ExeName'
-        Pop $0
-        Sleep 1000
-        Rename "$INSTDIR\$ExeName" "$INSTDIR\vimora-student.old-$9.exe"
-      ${EndIf}
+      ; The running copy protects itself: its guard gives only SYSTEM the right to end it,
+      ; so this installer (Administrators) cannot stop it, and Windows then refuses to rename
+      ; the file. Let a one-shot SYSTEM task end the copies and do the swap.
+      Call SwapFromSystem
     ${EndIf}
-    ClearErrors
-    Rename "$INSTDIR\vimora-student.new.exe" "$INSTDIR\$ExeName"
-    ${If} ${Errors}
-      ; Put the old file back rather than leave the computer without a program.
-      ${If} ${FileExists} "$INSTDIR\vimora-student.old-$9.exe"
-        Rename "$INSTDIR\vimora-student.old-$9.exe" "$INSTDIR\$ExeName"
+    ${If} $SwapOk != "1"
+      ; Fallback (no permission to create the task): rename the running copy, as before.
+      ${If} ${FileExists} "$INSTDIR\$ExeName"
+        ClearErrors
+        Rename "$INSTDIR\$ExeName" "$INSTDIR\vimora-student.old-$9.exe"
+        ${If} ${Errors}
+          ; Still locked by a running agent or a scanner: end the copies and retry once.
+          nsExec::Exec '"$SYSDIR\taskkill.exe" /F /IM $ExeName'
+          Pop $0
+          Sleep 1000
+          Rename "$INSTDIR\$ExeName" "$INSTDIR\vimora-student.old-$9.exe"
+        ${EndIf}
       ${EndIf}
-      Delete "$INSTDIR\vimora-student.new.exe"
-      MessageBox MB_OK|MB_ICONSTOP "$(SwapFailed)"
+      ClearErrors
+      Rename "$INSTDIR\vimora-student.new.exe" "$INSTDIR\$ExeName"
+      ${If} ${Errors}
+        ; Put the old file back rather than leave the computer without a program.
+        ${If} ${FileExists} "$INSTDIR\vimora-student.old-$9.exe"
+          Rename "$INSTDIR\vimora-student.old-$9.exe" "$INSTDIR\$ExeName"
+        ${EndIf}
+        Delete "$INSTDIR\vimora-student.new.exe"
+        MessageBox MB_OK|MB_ICONSTOP "$(SwapFailed)"
+      ${EndIf}
     ${EndIf}
   ${EndIf}
   File "/oname=vimora.ico" "vimora.ico"
@@ -348,6 +358,76 @@ Function InstallStudent
   ; `single.rs` ends the previous copy, so the tray and its "About" show the new version at once
   ; (an update that only replaced files left the old version on screen until the next logon).
   Exec '"$WINDIR\explorer.exe" "$INSTDIR\$ExeName"'
+FunctionEnd
+
+; Ends the running student copies and swaps the staged vimora-student.new.exe into place. Runs
+; from a one-shot SYSTEM task because the agent's guard denies PROCESS_TERMINATE to everyone
+; but SYSTEM (see guard.rs), so an installer run by an administrator cannot end it.
+; Sets $SwapOk to "1" when the new file is in place. The installer has already written
+; vimora-student.new.exe next to the installed copy.
+Function SwapFromSystem
+  StrCpy $SwapOk "0"
+  Delete "$WINDIR\Temp\vimora-swap.cmd"
+  Delete "$INSTDIR\vimora-swap-done.txt"
+  FileOpen $0 "$WINDIR\Temp\vimora-swap.cmd" w
+  FileWrite $0 "@echo off$\r$\n"
+  FileWrite $0 "set $\"D=$INSTDIR$\"$\r$\n"
+  ; Nothing may put the old service back while the files are swapped.
+  FileWrite $0 "schtasks /end /tn $\"Vimora Service$\" >nul 2>&1$\r$\n"
+  FileWrite $0 "schtasks /end /tn $\"Vimora Service Watchdog$\" >nul 2>&1$\r$\n"
+  FileWrite $0 "for /l %%i in (1,1,10) do ($\r$\n"
+  FileWrite $0 "  taskkill /F /T /IM vimora-student.exe >nul 2>&1$\r$\n"
+  FileWrite $0 "  taskkill /F /T /IM vimora-client.exe >nul 2>&1$\r$\n"
+  FileWrite $0 "  ping -n 2 127.0.0.1 >nul$\r$\n"
+  FileWrite $0 ")$\r$\n"
+  ; The guard restarts the service within a second of being ended: end both once more
+  ; immediately before the move, so nothing holds the file while it happens.
+  FileWrite $0 "taskkill /F /T /IM vimora-student.exe >nul 2>&1$\r$\n"
+  FileWrite $0 "taskkill /F /T /IM vimora-client.exe >nul 2>&1$\r$\n"
+  FileWrite $0 "if exist $\"%D%\$ExeName$\" move /y $\"%D%\$ExeName$\" $\"%D%\vimora-student.old-%RANDOM%.exe$\" >nul 2>&1$\r$\n"
+  FileWrite $0 "move /y $\"%D%vimora-student.new.exe$\" $\"%D%\$ExeName$\" >nul 2>&1$\r$\n"
+  FileWrite $0 "if exist $\"%D%\$ExeName$\" (echo ok>$\"%D%vimora-swap-done.txt$\") else (echo fail>$\"%D%vimora-swap-done.txt$\")$\r$\n"
+  FileClose $0
+  nsExec::Exec '"$SYSDIR\schtasks.exe" /create /f /tn "Vimora Swap" /tr "cmd.exe /c $WINDIR\Temp\vimora-swap.cmd" /sc once /st 00:00 /ru SYSTEM /rl HIGHEST'
+  Pop $0
+  nsExec::Exec '"$SYSDIR\schtasks.exe" /run /tn "Vimora Swap"'
+  Pop $0
+  StrCpy $1 0
+  ${Do}
+    Sleep 500
+    IntOp $1 $1 + 1
+    ${If} ${FileExists} "$INSTDIR\vimora-swap-done.txt"
+      ${Break}
+    ${EndIf}
+  ${LoopUntil} $1 >= 120
+  ${If} ${FileExists} "$INSTDIR\vimora-swap-done.txt"
+    FileOpen $0 "$INSTDIR\vimora-swap-done.txt" r
+    FileRead $0 $2
+    FileClose $0
+    StrCpy $2 $2 2
+    ${If} $2 == "ok"
+      StrCpy $SwapOk "1"
+    ${EndIf}
+  ${Else}
+    ; The task could not be read back but did the swap: the staged file is gone.
+    ${IfNot} ${FileExists} "$INSTDIR\vimora-student.new.exe"
+    ${AndIf} ${FileExists} "$INSTDIR\$ExeName"
+      StrCpy $SwapOk "1"
+    ${EndIf}
+  ${EndIf}
+  nsExec::Exec '"$SYSDIR\schtasks.exe" /delete /f /tn "Vimora Swap"'
+  Pop $0
+  Delete "$WINDIR\Temp\vimora-swap.cmd"
+  Delete "$INSTDIR\vimora-swap-done.txt"
+  ${If} $SwapOk == "1"
+    ; The replaced copies are no longer running: they can go now, not at the next update.
+    FindFirst $0 $1 "$INSTDIR\vimora-student.old-*.exe"
+    ${DoWhile} $1 != ""
+      Delete "$INSTDIR\$1"
+      FindNext $0 $1
+    ${Loop}
+    FindClose $0
+  ${EndIf}
 FunctionEnd
 
 ; The 0.3.27 student program in C:\Program Files\Vimora (this computer was just moved here).
