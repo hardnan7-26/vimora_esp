@@ -148,8 +148,8 @@ pub fn run() -> anyhow::Result<()> {
                     ));
                     let lang = language();
                     sh.mode = Mode::Lock {
-                        title: at(&lang, "screen_locked").into(),
-                        message: at(&lang, "listen_to_teacher").into(),
+                        title: at(lang, "screen_locked").into(),
+                        message: at(lang, "listen_to_teacher").into(),
                     };
                     if let Ok(t) = std::env::var("VIMORA_OVERLAY_TYPE") {
                         entered = t;

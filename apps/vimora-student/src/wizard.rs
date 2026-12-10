@@ -138,6 +138,14 @@ fn t(l: Lang, key: &str) -> &'static str {
         ("install", Lang::Ru) => "Установить",
         ("install", Lang::En) => "Install",
         ("install", Lang::Es) => "Instalar",
+        ("clean", Lang::Uz) => "Toza o'rnatish (eskisini o'chirib)",
+        ("clean", Lang::Ru) => "Чистая установка (удалить старую)",
+        ("clean", Lang::En) => "Clean install (remove the old one)",
+        ("clean", Lang::Es) => "Reinstalación limpia (eliminar la anterior)",
+        ("clean_d", Lang::Uz) => "Avvalgi dastur o'chiriladi, bog'lanish saqlanadi.",
+        ("clean_d", Lang::Ru) => "Старая программа будет удалена, привязка сохранится.",
+        ("clean_d", Lang::En) => "The previous program is removed first; the pairing is kept.",
+        ("clean_d", Lang::Es) => "Se elimina la versión anterior; se conserva la vinculación.",
         ("s_lang", Lang::Uz) => "Til",
         ("s_lang", Lang::Ru) => "Язык",
         ("s_lang", Lang::En) => "Language",
@@ -167,8 +175,31 @@ struct Wizard {
     lang: Lang,
     /// Chosen program: Some(true) teacher, Some(false) student.
     role: Option<bool>,
+    /// Remove the previous Vimora before installing (keeps the pairing). On by default when an
+    /// old installation is found: a stuck old copy (a running program, a watchdog) is what
+    /// usually makes an in-place update fail.
+    clean: bool,
     step: Step,
     exit: i32,
+}
+
+/// Whether a Vimora from an earlier version is installed (old folder or the fixed one).
+fn has_old_install() -> bool {
+    let pf = std::env::var("ProgramFiles(x86)")
+        .or_else(|_| std::env::var("ProgramFiles"))
+        .unwrap_or_default();
+    let pf64 = std::env::var("ProgramFiles").unwrap_or_default();
+    [
+        format!("{pf}\\Vimora\\vimora-student.exe"),
+        format!("{pf}\\Vimora\\vimora-client.exe"),
+        format!("{pf}\\Vimora\\vimora-teacher.exe"),
+        format!("{pf64}\\Vimora\\vimora-student.exe"),
+        format!("{pf64}\\Vimora\\vimora-client.exe"),
+        format!("{pf64}\\Vimora\\vimora-teacher.exe"),
+        format!("{pf64}\\Vimora\\vimora-server.exe"),
+    ]
+    .iter()
+    .any(|p| std::path::Path::new(p).exists())
 }
 
 fn window(installer: String) -> anyhow::Result<i32> {
@@ -183,6 +214,7 @@ fn window(installer: String) -> anyhow::Result<i32> {
                 installer,
                 lang: Lang::Uz,
                 role: Some(false),
+                clean: has_old_install(),
                 step: Step::Language,
                 exit: 1,
             };
@@ -226,17 +258,21 @@ impl Wizard {
         }
         let role = if teacher { "teacher" } else { "student" };
         let comp = if teacher { "teacher" } else { "agent" };
-        let child = Command::new(&self.installer)
-            .args([
-                "/VERYSILENT",
-                "/SUPPRESSMSGBOXES",
-                "/NORESTART",
-                &format!("/TYPE={role}"),
-                &format!("/COMPONENTS={comp}"),
-                &format!("/LANG={}", self.lang.code()),
-                "/LAUNCH",
-            ])
-            .spawn();
+        let mut args: Vec<String> = vec![
+            "/VERYSILENT".into(),
+            "/SUPPRESSMSGBOXES".into(),
+            "/NORESTART".into(),
+            format!("/TYPE={role}"),
+            format!("/COMPONENTS={comp}"),
+            format!("/LANG={}", self.lang.code()),
+        ];
+        if self.clean {
+            // Remove the old program first, then install: the only way past an old copy that
+            // keeps restarting itself.
+            args.push("/CLEAN".into());
+        }
+        args.push("/LAUNCH".into());
+        let child = Command::new(&self.installer).args(&args).spawn();
         self.step = match child {
             Ok(c) => Step::Installing(c, teacher),
             Err(_) => Step::Failed(teacher),
@@ -457,6 +493,24 @@ impl Wizard {
                             }
                         }
                     });
+                    ui.add_space(10.0);
+                    let mut clean = self.clean;
+                    if ui
+                        .checkbox(
+                            &mut clean,
+                            egui::RichText::new(t(l, "clean"))
+                                .size(12.5)
+                                .color(p.strong),
+                        )
+                        .changed()
+                    {
+                        self.clean = clean;
+                    }
+                    ui.label(
+                        egui::RichText::new(t(l, "clean_d"))
+                            .size(11.0)
+                            .color(p.muted),
+                    );
                 }
                 Step::Installing(..) => {
                     ui.add_space(56.0);
