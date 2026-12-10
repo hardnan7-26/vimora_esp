@@ -20,15 +20,19 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-pub const REPO: &str = "veymay/vimora";
-pub const RELEASES_PAGE: &str = "https://github.com/veymay/vimora/releases";
+pub const REPO: &str = "hardnan7-26/vimora_esp";
+pub const RELEASES_PAGE: &str = "https://github.com/hardnan7-26/vimora_esp/releases";
 const MAX_DOWNLOAD: u64 = 300 * 1024 * 1024;
 
 /// Public halves of the release signing keys (`examples/sign.rs`). Only `SHA256SUMS` signed by
 /// one of them is accepted. A new key can be added here (and used by the next releases) while
 /// the old one keeps working for the computers that have not updated yet.
-pub const RELEASE_KEYS: &[&str] =
-    &["6efd797fc57bfe7617a85d10b04cdf6272fce1949d39d3713064498a4dd2e282"];
+pub const RELEASE_KEYS: &[&str] = &[
+    // Vimora Español (this fork): signs the releases of hardnan7-26/vimora_esp.
+    "b4ad76226bd73ae90097cd1695700e66d6bb0b0fbc6d4cd00f9dedd029d7e33d",
+    // Upstream VEYMAY: kept so computers can still take an original release.
+    "6efd797fc57bfe7617a85d10b04cdf6272fce1949d39d3713064498a4dd2e282",
+];
 
 /// What the release key signs: a fixed prefix + the bytes of `SHA256SUMS`.
 pub fn signed_message(sums: &[u8]) -> Vec<u8> {

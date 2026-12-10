@@ -32,6 +32,13 @@ touching the real console: run both inside `unshare -rn` with a veth pair (`ip a
 - CI needs: `cargo fmt --all --check`, `cargo clippy --workspace -- -D warnings`, `cargo test --workspace`.
 - Releases come from tag `v<version>` (version in root `Cargo.toml`) via `.github/workflows/release.yml`.
 - GitHub Actions has been blocked by a billing issue, so releases are built locally.
+- This fork (`hardnan7-26/vimora_esp`) publishes its own signed releases: `REPO` and
+  `RELEASES_PAGE` in `crates/vimora-update/src/lib.rs` point at the fork, its public key is one of
+  `RELEASE_KEYS`, and the private key lives outside the repo (`.release/release.key`,
+  gitignored). Sign with `VIMORA_RELEASE_KEY=<key> cargo run -q -p vimora-update --example sign --
+  sign dist/SHA256SUMS`; back the key up — losing it stops every future update.
+- `dist/SHA256SUMS` must list **bare** file names (no `dist/` prefix): the updater builds the
+  download URL from the name it reads there.
 - Build system (two entry points, output in `dist/` with `SHA256SUMS`, log `dist/build.log`):
   - Ubuntu: `./build.sh [all|linux|windows]`. Linux binaries are built with `cargo zigbuild` for
     glibc 2.35 (so the `.deb`s install on Ubuntu 22.04+; a plain local build would require this
