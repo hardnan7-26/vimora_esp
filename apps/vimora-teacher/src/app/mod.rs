@@ -162,7 +162,7 @@ impl TeacherApp {
         // We implement Ctrl +/-/0 and Ctrl+wheel ourselves (grid zoom, not UI scale).
         cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
         let quit = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let tray = teacher_tray(&cc.egui_ctx, quit.clone());
+        let tray = teacher_tray(&cc.egui_ctx, quit.clone(), cfg.clone());
         let mut app = Self {
             tray,
             quit,
@@ -1771,9 +1771,17 @@ pub(super) enum FileResult {
 }
 
 /// The teacher's tray icon: click or "Open" brings the window back, "Quit" really exits.
+///
+/// Windows: commands sent with `send_viewport_cmd` from this thread are only executed while a
+/// frame runs, and a hidden window stops receiving the paint messages that drive frames
+/// (`request_redraw` → `RDW_INTERNALPAINT` → `WM_PAINT`, which Windows only delivers to visible
+/// windows). So "Open" shows the window directly with Win32, and "Quit" exits the process after
+/// saving; the egui commands stay as the path for the other platforms.
+#[cfg_attr(not(windows), allow(unused_variables))]
 fn teacher_tray(
     ctx: &egui::Context,
     quit: Arc<std::sync::atomic::AtomicBool>,
+    cfg: SharedConfig,
 ) -> Option<vimora_tray::Tray> {
     use vimora_tray::{Event, Item, Spec, Tray};
     let icons = vimora_tray::brand_icons()?;
@@ -1793,21 +1801,77 @@ fn teacher_tray(
             match ev {
                 // Click izquierdo (simple o doble) o menú "Abrir" → muestra la ventana
                 Event::Open | Event::Menu("open") | Event::Click(_, _) => {
+                    #[cfg(windows)]
+                    show_teacher_window();
                     ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
                     ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                     ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
                     ctx.request_repaint();
                 }
-                // Menú "Salir" → salida real: asegurar que la ventana esté visible y luego cerrar
+                // Menú "Salir" → salida real. Windows: save and end the process right here — the
+                // queued Close would need a frame that never comes while the window is hidden.
                 Event::Menu("quit") => {
                     quit.store(true, Ordering::Relaxed);
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    #[cfg(windows)]
+                    {
+                        config::save(&cfg.read().unwrap());
+                        std::process::exit(0);
+                    }
+                    #[cfg(not(windows))]
+                    {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        ctx.request_repaint();
+                    }
                 }
                 _ => {}
             }
         },
     )
+}
+
+/// Shows the teacher window from the tray thread without waiting for a UI frame (which never
+/// comes while the window is hidden — see `teacher_tray`). Finds this process's window by its
+/// title (every language starts with "VIMORA"), un-minimizes and raises it.
+#[cfg(windows)]
+fn show_teacher_window() {
+    use std::sync::atomic::AtomicIsize;
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowTextW, GetWindowThreadProcessId, IsIconic, SetForegroundWindow,
+        ShowWindow, SW_RESTORE, SW_SHOW,
+    };
+
+    static FOUND: AtomicIsize = AtomicIsize::new(0);
+    FOUND.store(0, Ordering::SeqCst);
+    let pid = unsafe { GetCurrentProcessId() };
+    extern "system" fn find_ours(hwnd: HWND, lparam: isize) -> i32 {
+        if lparam != unsafe { GetWindowThreadProcessId(hwnd, std::ptr::null_mut()) } as isize {
+            return 1; // another process's window — keep looking
+        }
+        let mut buf = [0u16; 64];
+        unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
+        let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        if String::from_utf16_lossy(&buf[..len]).starts_with("VIMORA") {
+            FOUND.store(hwnd as isize, Ordering::SeqCst);
+            return 0; // stop enumerating
+        }
+        1
+    }
+    unsafe { EnumWindows(Some(find_ours), pid as isize) };
+    let hwnd = FOUND.swap(0, Ordering::SeqCst) as HWND;
+    if hwnd.is_null() {
+        return;
+    }
+    unsafe {
+        if IsIconic(hwnd) != 0 {
+            ShowWindow(hwnd, SW_RESTORE);
+        } else {
+            ShowWindow(hwnd, SW_SHOW);
+        }
+        SetForegroundWindow(hwnd);
+    }
 }
 
 impl TeacherApp {
