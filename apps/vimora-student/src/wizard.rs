@@ -202,6 +202,22 @@ fn has_old_install() -> bool {
     .any(|p| std::path::Path::new(p).exists())
 }
 
+/// Appends one line to `C:\Windows\Temp\vimora-wizard.log`, next to the installer's own
+/// `vimora-install-trace.log`, so a failed install on a PC can be diagnosed.
+fn trace(line: &str) {
+    let dir = std::env::var_os("WINDIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("vimora-wizard.log"))
+    {
+        use std::io::Write;
+        let _ = writeln!(f, "[{}] {line}", env!("CARGO_PKG_VERSION"));
+    }
+}
+
 fn window(installer: String) -> anyhow::Result<i32> {
     let code = std::sync::Arc::new(std::sync::atomic::AtomicI32::new(1));
     let code2 = code.clone();
@@ -210,11 +226,15 @@ fn window(installer: String) -> anyhow::Result<i32> {
         smallwin::options("vimora-setup", SIZE, None),
         Box::new(move |cc| {
             smallwin::style(&cc.egui_ctx);
+            let old = has_old_install();
+            trace(&format!(
+                "window opened: installer={installer} old_install={old}"
+            ));
             let mut w = Wizard {
                 installer,
                 lang: Lang::Uz,
                 role: Some(false),
-                clean: has_old_install(),
+                clean: old,
                 step: Step::Language,
                 exit: 1,
             };
@@ -272,7 +292,15 @@ impl Wizard {
             args.push("/CLEAN".into());
         }
         args.push("/LAUNCH".into());
+        trace(&format!(
+            "start: lang={} teacher={teacher} args={args:?}",
+            self.lang.code()
+        ));
         let child = Command::new(&self.installer).args(&args).spawn();
+        match &child {
+            Ok(c) => trace(&format!("installer started: pid={}", c.id())),
+            Err(e) => trace(&format!("installer could not start: {e}")),
+        }
         self.step = match child {
             Ok(c) => Step::Installing(c, teacher),
             Err(_) => Step::Failed(teacher),

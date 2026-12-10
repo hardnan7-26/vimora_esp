@@ -1,4 +1,4 @@
-; Vimora installer for Windows (NSIS 3) — builds on Linux too (`makensis`), no Windows needed.
+﻿; Vimora installer for Windows (NSIS 3) — builds on Linux too (`makensis`), no Windows needed.
 ;
 ; Two programs, one installer: the teacher program and the student program. Everything goes into
 ; one folder, C:\Program Files (x86)\Vimora (fixed, no folder page).
@@ -74,6 +74,15 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
   FileClose $R9
 !macroend
 
+; Diagnostic trace: every install attempt appends its steps to
+; C:\Windows\Temp\vimora-install-trace.log (the setup window writes vimora-wizard.log next to it),
+; so an install that fails on a school PC can be diagnosed from the files alone.
+!macro Trace msg
+  FileOpen $R7 "$WINDIR\Temp\vimora-install-trace.log" a
+  FileWrite $R7 "${msg}$\r$\n"
+  FileClose $R7
+!macroend
+
 Var Role        ; "student" | "teacher"
 Var Silent
 Var Lang        ; "uz" | "ru" | "en" | "es" | ""
@@ -130,7 +139,7 @@ LangString UpdateDetected ${LANG_SPANISH} "Vimora ya está instalado. Se realiza
 LangString SwapFailed ${LANG_UZBEK} "Dasturni almashtirib bo'lmadi: Vimora hali ochiq bo'lishi mumkin. Vimorani yoping va o'rnatuvchini qayta ishga tushiring (yoki toza o'rnatishni tanlang)."
 LangString SwapFailed ${LANG_RUSSIAN} "Не удалось заменить программу: возможно, Vimora ещё запущена. Закройте Vimora и запустите установщик снова (или выберите чистую установку)."
 LangString SwapFailed ${LANG_ENGLISH} "Could not replace the program: Vimora may still be running. Close Vimora and run the installer again (or pick the clean install)."
-LangString SwapFailed ${LANG_SPANISH} "No se pudo reemplazar el programa: puede que Vimora siga abierto. Cierra Vimora y vuelve a ejecutar el instalador (o elige la reinstalación limpia)."
+LangString SwapFailed ${LANG_SPANISH} "No se pudo reemplazar el programa: puede que Vimora siga abierto. Cierra Vimora y vuelve a ejecutar el instalador (o elige la reinstalación limpia). Si vuelve a ocurrir, envía el archivo C:\Windows\Temp\vimora-install-trace.log."
 LangString CleanAsk ${LANG_UZBEK} "Avvalgi Vimora o'chirib, qaytadan o'rnatilsinmi? (juftlik saqlanadi)"
 LangString CleanAsk ${LANG_RUSSIAN} "Удалить предыдущую Vimora и установить заново? (сопряжение сохранится)"
 LangString CleanAsk ${LANG_ENGLISH} "Remove the previous Vimora and install it again? (pairing is kept)"
@@ -202,15 +211,19 @@ Function .onInit
     SetRegView 64
     ${DisableX64FSRedirection}
   ${EndIf}
+  !insertmacro Trace "onInit: role=$Role lang=$Lang silent=$Silent clean=$CleanInstall launch=$Launch"
   ; The student program also serves as the setup window and the freeze check.
   InitPluginsDir
   SetOutPath "$PLUGINSDIR"
   File "${BINDIR}\vimora-student.exe"
   ${If} $Silent == "1"
+    !insertmacro Trace "onInit: silent install, no setup-wizard"
     SetSilent silent
   ${Else}
+    !insertmacro Trace "onInit: opening setup-wizard"
     ; 0 = installed, 1 = closed: done. Anything else (no window possible): the pages below.
     ExecWait '"$PLUGINSDIR\vimora-student.exe" setup-wizard "$EXEPATH"' $0
+    !insertmacro Trace "onInit: setup-wizard exit=$0"
     ${If} $0 == 0
     ${OrIf} $0 == 1
       Quit
@@ -302,8 +315,10 @@ Function InstallStudent
       StrCpy $InPlace "1"
     ${EndIf}
   ${EndIf}
+  !insertmacro Trace "install-student: dest=$INSTDIR exe=$ExeName inplace=$InPlace clean=$CleanInstall legacy=${LEGACY}"
   ${If} $CleanInstall == "1"
     Call CleanPreviousInstall
+    !insertmacro Trace "install-student: clean install finished, old program removed"
   ${EndIf}
   SetOutPath "$INSTDIR"
   ; Keep the watchdog from restarting the old service while files are swapped.
@@ -328,6 +343,7 @@ Function InstallStudent
   File "/oname=vimora-student.new.exe" "${BINDIR}\vimora-student.exe"
   ${If} ${Errors}
     DetailPrint "new program could not be written — keeping the installed one"
+    !insertmacro Trace "install-student: writing vimora-student.new.exe FAILED"
     MessageBox MB_OK|MB_ICONSTOP "$(SwapFailed)"
   ${Else}
     ${If} ${FileExists} "$INSTDIR\$ExeName"
@@ -335,6 +351,7 @@ Function InstallStudent
       ; so this installer (Administrators) cannot stop it, and Windows then refuses to rename
       ; the file. Let a one-shot SYSTEM task end the copies and do the swap.
       Call SwapFromSystem
+      !insertmacro Trace "install-student: swap finished ok=$SwapOk"
     ${EndIf}
     ${If} $SwapOk != "1"
       ; Fallback (no permission to create the task): rename the running copy, as before.
@@ -422,16 +439,23 @@ Function KillPrevious
   FileClose $0
   nsExec::Exec '"$SYSDIR\schtasks.exe" /create /f /tn "Vimora Kill" /tr "cmd.exe /c $WINDIR\Temp\vimora-kill.cmd" /sc once /st 00:00 /ru SYSTEM /rl HIGHEST'
   Pop $0
-  nsExec::Exec '"$SYSDIR\schtasks.exe" /run /tn "Vimora Kill"'
-  Pop $0
-  StrCpy $1 0
-  ${Do}
-    Sleep 500
-    IntOp $1 $1 + 1
-    ${If} ${FileExists} "$WINDIR\Temp\vimora-kill-done.txt"
-      ${Break}
-    ${EndIf}
-  ${LoopUntil} $1 >= 240
+  !insertmacro Trace "kill: create task exit=$0"
+  ${If} $0 == "0"
+    nsExec::Exec '"$SYSDIR\schtasks.exe" /run /tn "Vimora Kill"'
+    Pop $0
+    !insertmacro Trace "kill: run task exit=$0"
+    StrCpy $1 0
+    ${Do}
+      Sleep 500
+      IntOp $1 $1 + 1
+      ${If} ${FileExists} "$WINDIR\Temp\vimora-kill-done.txt"
+        ${Break}
+      ${EndIf}
+    ${LoopUntil} $1 >= 40
+    !insertmacro Trace "kill: wait iterations=$1 (40 = timeout)"
+  ${Else}
+    !insertmacro Trace "kill: task NOT created; old copies stay running"
+  ${EndIf}
   nsExec::Exec '"$SYSDIR\schtasks.exe" /delete /f /tn "Vimora Kill"'
   Pop $0
   Delete "$WINDIR\Temp\vimora-kill.cmd"
@@ -450,6 +474,8 @@ Function SwapFromSystem
   FileOpen $0 "$WINDIR\Temp\vimora-swap.cmd" w
   FileWrite $0 "@echo off$\r$\n"
   FileWrite $0 "set $\"D=$INSTDIR$\"$\r$\n"
+  FileWrite $0 "set $\"LOG=%WINDIR%\Temp\vimora-swap.log$\"$\r$\n"
+  FileWrite $0 "echo --- %DATE% %TIME% >> $\"%LOG%$\"$\r$\n"
   ; The old copies are gone (KillPrevious): a short final pass makes sure no watchdog brought
   ; one back between the kill and this swap. It kills by program path, so the setup window
   ; running from the temporary folder is left alone.
@@ -458,7 +484,9 @@ Function SwapFromSystem
   FileWrite $0 "  ping -n 2 127.0.0.1 >nul$\r$\n"
   FileWrite $0 ")$\r$\n"
   FileWrite $0 "if exist $\"%D%\$ExeName$\" move /y $\"%D%\$ExeName$\" $\"%D%\vimora-student.old-%RANDOM%.exe$\" >nul 2>&1$\r$\n"
+  FileWrite $0 "if exist $\"%D%\$ExeName$\" (echo old-not-moved>>$\"%LOG%$\") else (echo old-moved >> $\"%LOG%$\")$\r$\n"
   FileWrite $0 "move /y $\"%D%vimora-student.new.exe$\" $\"%D%\$ExeName$\" >nul 2>&1$\r$\n"
+  FileWrite $0 "if exist $\"%D%\$ExeName$\" (echo new-ok>>$\"%LOG%$\") else (echo new-missing>>$\"%LOG%$\")$\r$\n"
   FileWrite $0 "if exist $\"%D%\$ExeName$\" (echo ok>$\"%D%vimora-swap-done.txt$\") else (echo fail>$\"%D%vimora-swap-done.txt$\")$\r$\n"
   FileClose $0
   ; Stop the old copies and their watchdog before the swap task runs; the task itself only has
@@ -467,8 +495,14 @@ Function SwapFromSystem
   Call KillPrevious
   nsExec::Exec '"$SYSDIR\schtasks.exe" /create /f /tn "Vimora Swap" /tr "cmd.exe /c $WINDIR\Temp\vimora-swap.cmd" /sc once /st 00:00 /ru SYSTEM /rl HIGHEST'
   Pop $0
-  nsExec::Exec '"$SYSDIR\schtasks.exe" /run /tn "Vimora Swap"'
-  Pop $0
+  !insertmacro Trace "swap: create task exit=$0"
+  ${If} $0 == "0"
+    nsExec::Exec '"$SYSDIR\schtasks.exe" /run /tn "Vimora Swap"'
+    Pop $0
+    !insertmacro Trace "swap: run task exit=$0"
+  ${Else}
+    !insertmacro Trace "swap: task NOT created (no permission)"
+  ${EndIf}
   StrCpy $1 0
   ${Do}
     Sleep 500
@@ -476,7 +510,8 @@ Function SwapFromSystem
     ${If} ${FileExists} "$INSTDIR\vimora-swap-done.txt"
       ${Break}
     ${EndIf}
-  ${LoopUntil} $1 >= 120
+  ${LoopUntil} $1 >= 60
+  !insertmacro Trace "swap: wait iterations=$1 (60 = timeout)"
   ${If} ${FileExists} "$INSTDIR\vimora-swap-done.txt"
     FileOpen $0 "$INSTDIR\vimora-swap-done.txt" r
     FileRead $0 $2
@@ -537,11 +572,13 @@ Function CleanPreviousInstall
     nsExec::ExecToLog '"$SYSDIR\robocopy.exe" "$0\Vimora" "$TEMP\vimora-config-backup" /E /NFL /NDL /NJH /NJS /NP'
     Pop $0
   ${EndIf}
+  !insertmacro Trace "clean: config backup done"
   ; An old copy that keeps restarting itself (a watchdog, a protected agent) is exactly what
   ; made the in-place update fail: end everything first, then let its own uninstaller run.
   DetailPrint "clean install: stopping the previous version"
   StrCpy $KillFull "0"
   Call KillPrevious
+  !insertmacro Trace "clean: first kill finished"
   ; The old service leaves its folder readable by SYSTEM only: take it back so the uninstaller
   ; and the removal below can work.
   nsExec::Exec '"$SYSDIR\takeown.exe" /f "$INSTDIR" /r /d y'
@@ -561,11 +598,15 @@ Function CleanPreviousInstall
     DetailPrint "clean install: removing the previous version"
     nsExec::Exec '"$INSTDIR\uninstall.exe" /S /BYTEACHER'
     Pop $0
+    !insertmacro Trace "clean: uninstaller $INSTDIR exit=$0"
   ${ElseIf} ${FileExists} "${LEGACY}\uninstall.exe"
   ${AndIf} "${LEGACY}" != "$INSTDIR"
     DetailPrint "clean install: removing the previous version (legacy folder)"
     nsExec::Exec '"${LEGACY}\uninstall.exe" /S /BYTEACHER'
     Pop $0
+    !insertmacro Trace "clean: uninstaller ${LEGACY} exit=$0"
+  ${Else}
+    !insertmacro Trace "clean: no uninstaller found (in $INSTDIR or ${LEGACY})"
   ${EndIf}
   ${If} ${FileExists} "$INSTDIR\uninstall.exe"
   ${OrIf} ${FileExists} "${LEGACY}\uninstall.exe"
@@ -580,6 +621,7 @@ Function CleanPreviousInstall
         ${Break}
       ${EndIf}
     ${LoopUntil} $1 >= 30
+    !insertmacro Trace "clean: uninstall wait iterations=$1 (30 = timeout)"
   ${EndIf}
   ; The uninstaller may have left services or tasks that start the old program again: end
   ; them, unregister the tasks and delete the services now.
@@ -594,6 +636,14 @@ Function CleanPreviousInstall
     Sleep 1000
     IntOp $1 $1 + 1
   ${LoopUntil} $1 >= 5
+  !insertmacro Trace "clean: rmdir attempts=$1"
+  ${If} ${FileExists} "$INSTDIR\vimora-student.exe"
+  ${OrIf} ${FileExists} "$INSTDIR\vimora-client.exe"
+  ${OrIf} ${FileExists} "$INSTDIR\vimora-teacher.exe"
+    !insertmacro Trace "clean: WARNING old files still present in $INSTDIR"
+  ${Else}
+    !insertmacro Trace "clean: old program removed from $INSTDIR"
+  ${EndIf}
   StrCpy $CleanRestore "1"
 FunctionEnd
 
