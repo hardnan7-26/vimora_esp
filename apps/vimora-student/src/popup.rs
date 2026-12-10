@@ -11,7 +11,7 @@ pub fn run(title: &str, text: &str, reply: bool) -> anyhow::Result<()> {
     let (title, text) = (title.to_string(), text.to_string());
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("VIMORA — xabar")
+            .with_title("VIMORA — mensaje")
             .with_icon(crate::smallwin::icon())
             .with_inner_size([460.0, if reply { 300.0 } else { 240.0 }])
             .with_resizable(false)
@@ -78,13 +78,12 @@ impl eframe::App for Popup {
                     ui.horizontal(|ui| {
                         let edit = ui.add(
                             egui::TextEdit::singleline(&mut self.draft)
-                                .hint_text("Javob yozing…")
+                                .hint_text("Escriba respuesta…")
                                 .desired_width(ui.available_width() - 132.0),
                         );
                         let enter =
                             edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                        if vimora_ui::primary_button(ui, icons::SEND, "Yuborish").clicked() || enter
-                        {
+                        if vimora_ui::primary_button(ui, icons::SEND, "Enviar").clicked() || enter {
                             self.send();
                             edit.request_focus();
                         }
@@ -95,14 +94,14 @@ impl eframe::App for Popup {
                     if self.sent > 0 {
                         ui.label(vimora_ui::muted(
                             ui,
-                            format!("{} Javob yuborildi", icons::CHECK_CHECK),
+                            format!("{} Mensaje enviado", icons::CHECK_CHECK),
                         ));
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if vimora_ui::button(
                             ui,
                             Some(icons::CHECK),
-                            "Tushundim",
+                            "Entendido",
                             vimora_ui::Kind::Outline,
                         )
                         .clicked()
@@ -123,7 +122,7 @@ impl eframe::App for Popup {
                                 .size(17.0)
                                 .family(vimora_ui::bold()),
                         );
-                        ui.label(vimora_ui::muted(ui, "O'qituvchidan"));
+                        ui.label(vimora_ui::muted(ui, "Del profesor"));
                     });
                 });
                 ui.add_space(10.0);

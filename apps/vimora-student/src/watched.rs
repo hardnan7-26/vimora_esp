@@ -77,7 +77,7 @@ impl eframe::App for Pill {
                 ui.painter().text(
                     egui::pos2(r.left() + 30.0, r.center().y),
                     egui::Align2::LEFT_CENTER,
-                    "O'qituvchi ekraningizni ko'rmoqda",
+                    "El profesor observa su pantalla",
                     egui::FontId::proportional(13.0),
                     egui::Color32::WHITE,
                 );

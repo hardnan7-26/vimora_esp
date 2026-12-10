@@ -66,7 +66,7 @@ pub fn run_poll() -> anyhow::Result<()> {
     // the question is answered (it has no close button). Hidden until it sits on the edge.
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("VIMORA — savol")
+            .with_title("VIMORA — pregunta")
             .with_icon(crate::smallwin::icon())
             .with_decorations(false)
             .with_always_on_top()
@@ -154,7 +154,7 @@ impl eframe::App for Poll {
                             .color(p.accent),
                     );
                     ui.label(
-                        RichText::new("SAVOL")
+                        RichText::new("PREGUNTA")
                             .family(vimora_ui::mono_bold())
                             .size(12.0)
                             .color(p.muted),
@@ -171,13 +171,13 @@ impl eframe::App for Poll {
                 if self.input.options.is_empty() {
                     ui.add(
                         vimora_ui::text_area(&mut self.text)
-                            .hint_text("Javobingiz…")
+                            .hint_text("Escriba respuesta…")
                             .desired_rows(5)
                             .desired_width(f32::INFINITY),
                     );
                     ui.add_space(12.0);
                     ui.add_enabled_ui(!self.text.trim().is_empty(), |ui| {
-                        if vimora_ui::primary_button(ui, icons::SEND, "Yuborish").clicked() {
+                        if vimora_ui::primary_button(ui, icons::SEND, "Enviar").clicked() {
                             answer = Some(PollOut {
                                 choice: None,
                                 text: self.text.trim().to_string(),
@@ -499,7 +499,7 @@ impl eframe::App for Test {
                 if q.options.is_empty() {
                     ui.add(
                         vimora_ui::text_area(&mut self.text[qi])
-                            .hint_text("Javobingiz…")
+                            .hint_text("Escriba respuesta…")
                             .desired_rows(4)
                             .desired_width(f32::INFINITY),
                     );

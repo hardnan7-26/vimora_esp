@@ -81,7 +81,7 @@ impl eframe::App for Blocked {
                 c.label(egui::RichText::new(icons::SHIELD_BAN).size(46.0).color(p.danger));
                 c.add_space(12.0);
                 c.label(
-                    egui::RichText::new("Bu qidiruv taqiqlangan")
+                    egui::RichText::new("Búcar prohibido")
                         .family(vimora_ui::bold())
                         .size(21.0)
                         .color(p.strong),
@@ -89,14 +89,14 @@ impl eframe::App for Blocked {
                 c.add_space(10.0);
                 c.label(
                     egui::RichText::new(format!(
-                        "\u{201c}{}\u{201d} so'zi bilan qidirish mumkin emas.\nSahifa yopildi va o'qituvchiga xabar berildi.",
+                        "No se puede buscar con la palabra {} — la página se cierra y se avisa al profesor.",
                         self.word
                     ))
                     .size(14.0)
                     .color(p.text),
                 );
                 c.add_space(22.0);
-                if vimora_ui::primary_button(&mut c, icons::CHECK, "Tushundim").clicked() {
+                if vimora_ui::primary_button(&mut c, icons::CHECK, "Entendido").clicked() {
                     close = true;
                 }
             });

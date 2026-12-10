@@ -611,7 +611,7 @@ impl ChatApp {
                 .id(egui::Id::new("chat-input"))
                 .frame(false)
                 .margin(egui::vec2(0.0, 0.0))
-                .hint_text("Javob yozing…")
+                .hint_text("Escriba respuesta…")
                 .desired_rows(1)
                 .vertical_align(egui::Align::Center)
                 .desired_width(field.width())
