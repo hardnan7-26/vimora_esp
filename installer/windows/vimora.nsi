@@ -20,7 +20,7 @@
 ;
 ; A student computer's Vimora can only be removed by the teacher (uninstall.exe /BYTEACHER).
 ;
-; Build:  makensis -DVERSION=0.3.28 -DBINDIR=target/x86_64-pc-windows-gnu/release installer/windows/vimora.nsi
+; Build:  makensis -DVERSION=0.3.79 -DBINDIR=target/x86_64-pc-windows-gnu/release installer/windows/vimora.nsi
 
 !ifndef VERSION
   !define VERSION "0.0.0"
@@ -548,10 +548,27 @@ Function CleanPreviousInstall
   Pop $0
   nsExec::Exec '"$SYSDIR\icacls.exe" "$INSTDIR" /reset /T /C'
   Pop $0
+  ; The old program may live in the legacy folder while the new one uses the fixed path: take
+  ; that folder back too and let its own uninstaller run.
+  ${If} "${LEGACY}" != "$INSTDIR"
+  ${AndIf} ${FileExists} "${LEGACY}"
+    nsExec::Exec '"$SYSDIR\takeown.exe" /f "${LEGACY}" /r /d y'
+    Pop $0
+    nsExec::Exec '"$SYSDIR\icacls.exe" "${LEGACY}" /reset /T /C'
+    Pop $0
+  ${EndIf}
   ${If} ${FileExists} "$INSTDIR\uninstall.exe"
     DetailPrint "clean install: removing the previous version"
     nsExec::Exec '"$INSTDIR\uninstall.exe" /S /BYTEACHER'
     Pop $0
+  ${ElseIf} ${FileExists} "${LEGACY}\uninstall.exe"
+  ${AndIf} "${LEGACY}" != "$INSTDIR"
+    DetailPrint "clean install: removing the previous version (legacy folder)"
+    nsExec::Exec '"${LEGACY}\uninstall.exe" /S /BYTEACHER'
+    Pop $0
+  ${EndIf}
+  ${If} ${FileExists} "$INSTDIR\uninstall.exe"
+  ${OrIf} ${FileExists} "${LEGACY}\uninstall.exe"
     ; The uninstaller starts a copy of itself and returns at once: wait for the program files
     ; to go away (30 s at most).
     StrCpy $1 0
