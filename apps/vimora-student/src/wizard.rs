@@ -17,7 +17,7 @@ const SIZE: [f32; 2] = [640.0, 380.0];
 /// Exit code of a window process whose graphics could not start.
 const NO_WINDOW: i32 = 3;
 
-pub fn run(installer: String, marker: Option<String>) -> anyhow::Result<()> {
+pub fn run(installer: String) -> anyhow::Result<()> {
     // The window process itself.
     if std::env::var_os("VIMORA_WIZARD_WINDOW").is_some() {
         let code = match window(installer) {
@@ -25,12 +25,6 @@ pub fn run(installer: String, marker: Option<String>) -> anyhow::Result<()> {
             Err(_) => NO_WINDOW,
         };
         std::process::exit(code);
-    }
-    // Proof that this program started at all: the installer checks the file afterwards. When the
-    // antivirus quarantines the copy in the temporary folder, no marker appears and the installer
-    // falls back to its plain pages (exit code 1 alone would look like "closed by the user").
-    if let Some(path) = &marker {
-        let _ = std::fs::write(path, "ok");
     }
     let me = std::env::current_exe()?;
     for renderer in ["glow", "wgpu"] {
@@ -144,6 +138,14 @@ fn t(l: Lang, key: &str) -> &'static str {
         ("install", Lang::Ru) => "Установить",
         ("install", Lang::En) => "Install",
         ("install", Lang::Es) => "Instalar",
+        ("clean", Lang::Uz) => "Toza o'rnatish (eskisini o'chirib)",
+        ("clean", Lang::Ru) => "Чистая установка (удалить старую)",
+        ("clean", Lang::En) => "Clean install (remove the old one)",
+        ("clean", Lang::Es) => "Reinstalación limpia (eliminar la anterior)",
+        ("clean_d", Lang::Uz) => "Avvalgi dastur o'chiriladi, bog'lanish saqlanadi.",
+        ("clean_d", Lang::Ru) => "Старая программа будет удалена, привязка сохранится.",
+        ("clean_d", Lang::En) => "The previous program is removed first; the pairing is kept.",
+        ("clean_d", Lang::Es) => "Se elimina la versión anterior; se conserva la vinculación.",
         ("s_lang", Lang::Uz) => "Til",
         ("s_lang", Lang::Ru) => "Язык",
         ("s_lang", Lang::En) => "Language",
@@ -156,18 +158,6 @@ fn t(l: Lang, key: &str) -> &'static str {
         ("s_install", Lang::Ru) => "Установка",
         ("s_install", Lang::En) => "Install",
         ("s_install", Lang::Es) => "Instalación",
-        ("clean_ask", Lang::Uz) => "Avvalgi dastur o'chiriladi, bog'lanish saqlanadi.",
-        ("clean_ask", Lang::Ru) => "Старая программа будет удалена, привязка сохранится.",
-        ("clean_ask", Lang::En) => "The previous program is removed first; the pairing is kept.",
-        ("clean_ask", Lang::Es) => "Se elimina la versión anterior; se conserva la vinculación.",
-        ("clean", Lang::Uz) => "Toza o'rnatish",
-        ("clean", Lang::Ru) => "Чистая установка",
-        ("clean", Lang::En) => "Clean install",
-        ("clean", Lang::Es) => "Reinstalación limpia",
-        ("clean_d", Lang::Uz) => "Avvalgi dastur o'chiriladi, bog'lanish saqlanadi.",
-        ("clean_d", Lang::Ru) => "Старая программа будет удалена, привязка сохранится.",
-        ("clean_d", Lang::En) => "The previous program is removed first; the pairing is kept.",
-        ("clean_d", Lang::Es) => "Se elimina la versión anterior; se conserva la vinculación.",
         _ => "",
     }
 }
@@ -212,22 +202,6 @@ fn has_old_install() -> bool {
     .any(|p| std::path::Path::new(p).exists())
 }
 
-/// Appends one line to `C:\Windows\Temp\vimora-wizard.log`, next to the installer's own
-/// `vimora-install-trace.log`, so a failed install on a PC can be diagnosed.
-fn trace(line: &str) {
-    let dir = std::env::var_os("WINDIR")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
-    if let Ok(mut f) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(dir.join("vimora-wizard.log"))
-    {
-        use std::io::Write;
-        let _ = writeln!(f, "[{}] {line}", env!("CARGO_PKG_VERSION"));
-    }
-}
-
 fn window(installer: String) -> anyhow::Result<i32> {
     let code = std::sync::Arc::new(std::sync::atomic::AtomicI32::new(1));
     let code2 = code.clone();
@@ -236,15 +210,11 @@ fn window(installer: String) -> anyhow::Result<i32> {
         smallwin::options("vimora-setup", SIZE, None),
         Box::new(move |cc| {
             smallwin::style(&cc.egui_ctx);
-            let old = has_old_install();
-            trace(&format!(
-                "window opened: installer={installer} old_install={old}"
-            ));
             let mut w = Wizard {
                 installer,
                 lang: Lang::Uz,
                 role: Some(false),
-                clean: old,
+                clean: has_old_install(),
                 step: Step::Language,
                 exit: 1,
             };
@@ -302,15 +272,7 @@ impl Wizard {
             args.push("/CLEAN".into());
         }
         args.push("/LAUNCH".into());
-        trace(&format!(
-            "start: lang={} teacher={teacher} args={args:?}",
-            self.lang.code()
-        ));
         let child = Command::new(&self.installer).args(&args).spawn();
-        match &child {
-            Ok(c) => trace(&format!("installer started: pid={}", c.id())),
-            Err(e) => trace(&format!("installer could not start: {e}")),
-        }
         self.step = match child {
             Ok(c) => Step::Installing(c, teacher),
             Err(_) => Step::Failed(teacher),
@@ -432,11 +394,7 @@ impl Wizard {
                             self.step = Step::Language;
                         }
                         let role = self.role;
-                        let clean_msg = if self.clean { t(l, "clean_ask") } else { "" };
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if self.clean {
-                                ui.label(clean_msg);
-                            }
                             ui.add_enabled_ui(role.is_some(), |ui| {
                                 if vimora_ui::button(
                                     ui,
