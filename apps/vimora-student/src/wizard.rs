@@ -17,7 +17,7 @@ const SIZE: [f32; 2] = [640.0, 380.0];
 /// Exit code of a window process whose graphics could not start.
 const NO_WINDOW: i32 = 3;
 
-pub fn run(installer: String) -> anyhow::Result<()> {
+pub fn run(installer: String, marker: Option<String>) -> anyhow::Result<()> {
     // The window process itself.
     if std::env::var_os("VIMORA_WIZARD_WINDOW").is_some() {
         let code = match window(installer) {
@@ -25,6 +25,12 @@ pub fn run(installer: String) -> anyhow::Result<()> {
             Err(_) => NO_WINDOW,
         };
         std::process::exit(code);
+    }
+    // Proof that this program started at all: the installer checks the file afterwards. When the
+    // antivirus quarantines the copy in the temporary folder, no marker appears and the installer
+    // falls back to its plain pages (exit code 1 alone would look like "closed by the user").
+    if let Some(path) = &marker {
+        let _ = std::fs::write(path, "ok");
     }
     let me = std::env::current_exe()?;
     for renderer in ["glow", "wgpu"] {

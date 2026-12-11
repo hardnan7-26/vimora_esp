@@ -59,6 +59,11 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 !define MUI_ICON "vimora.ico"
 !define MUI_UNICON "vimora.ico"
 !define MUI_ABORTWARNING
+; The plain pages (used when the setup window could not open or the antivirus blocked it) ask
+; for the language, remembering the last answer in the registry.
+!define MUI_LANGDLL_REGISTRY_ROOT "HKLM"
+!define MUI_LANGDLL_REGISTRY_KEY "Software\Vimora"
+!define MUI_LANGDLL_REGISTRY_VALUENAME "Language"
 
 !define RUNKEY "Software\Microsoft\Windows\CurrentVersion\Run"
 !define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Vimora"
@@ -76,12 +81,12 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 
 ; Diagnostic trace: every install attempt appends its steps to
 ; C:\Windows\Temp\vimora-install-trace.log (the setup window writes vimora-wizard.log next to it),
-; so an install that fails on a school PC can be diagnosed from the files alone. The handle is
-; opened once with "w" in .onInit and kept open: reopening with "a" per line corrupted the file
-; when two installers overlapped.
+; so an install that fails on a school PC can be diagnosed from the files alone. The file is
+; opened in append mode in .onInit and every line carries the process id: the setup window and the
+; silent installer it starts are two processes, and opening with "w" in both truncated each other.
 !macro Trace msg
   ${If} $R6 != ""
-    FileWrite $R6 "${msg}$\r$\n"
+    FileWrite $R6 "pid=$R7 ${msg}$\r$\n"
   ${EndIf}
 !macroend
 
@@ -95,6 +100,7 @@ Var SwapOk      ; "1" when a SYSTEM task put the staged student program in place
 Var KillFull    ; "1" when KillPrevious must also remove the old tasks and services for good
 Var CleanInstall ; "1" when the old version is removed before installing (reinstalación limpia)
 Var CleanRestore ; "1" when the config backup made before the clean install must be put back
+Var StageOk      ; "1" when the installer itself wrote vimora-student.new.exe
 Var ByTeacher
 Var RadioStudent
 Var RadioTeacher
@@ -146,6 +152,14 @@ LangString CleanAsk ${LANG_UZBEK} "Avvalgi Vimora o'chirib, qaytadan o'rnatilsin
 LangString CleanAsk ${LANG_RUSSIAN} "Удалить предыдущую Vimora и установить заново? (сопряжение сохранится)"
 LangString CleanAsk ${LANG_ENGLISH} "Remove the previous Vimora and install it again? (pairing is kept)"
 LangString CleanAsk ${LANG_SPANISH} "¿Eliminar la Vimora anterior y reinstalar de cero? (se conserva la vinculación)"
+LangString SetupFailed ${LANG_UZBEK} "Dastur o'rnatildi, lekin Windows uni sozlashga ruxsat bermadi (antivirus). Windows xavfsizligi > Virusdan himoya > Istisnolar bo'limiga C:\Program Files (x86)\Vimora papkasini qo'shib, o'rnatuvchini qayta ishga tushiring."
+LangString SetupFailed ${LANG_RUSSIAN} "Программа установлена, но Windows не дала её настроить (антивирус). Добавьте папку C:\Program Files (x86)\Vimora в исключения (Безопасность Windows > Защита от вирусов > Исключения) и запустите установщик снова."
+LangString SetupFailed ${LANG_ENGLISH} "The program was installed, but Windows did not let it finish setting up (antivirus). Add C:\Program Files (x86)\Vimora to the exclusions (Windows Security > Virus & threat protection > Exclusions) and run the installer again."
+LangString SetupFailed ${LANG_SPANISH} "El programa se instaló, pero Windows no dejó terminar de configurarlo (antivirus). Añade C:\Program Files (x86)\Vimora a las exclusiones (Seguridad de Windows > Protección antivirus > Exclusiones) y ejecuta el instalador de nuevo."
+LangString UnAdminAsk ${LANG_UZBEK} "Bu o'quvchi kompyuteri: Vimora'ni faqat o'qituvchi o'chirishi kerak. Administrator sifatida baribir o'chirilsinmi? (juftlik va sozlamalar o'chadi)"
+LangString UnAdminAsk ${LANG_RUSSIAN} "Это ученический компьютер: удалять Vimora должен только учитель. Всё равно удалить как администратор? (сопряжение и настройки будут удалены)"
+LangString UnAdminAsk ${LANG_ENGLISH} "This is a student computer: only the teacher should remove Vimora. Remove it anyway as administrator? (pairing and settings are deleted)"
+LangString UnAdminAsk ${LANG_SPANISH} "Este es un equipo de alumno: solo el profesor debería quitar Vimora. ¿Quitarlo de todos modos como administrador? (se borran la vinculación y la configuración)"
 
 ; --- start-up: command line, then Vimora's own setup window ------------------------------------
 Function .onInit
@@ -154,6 +168,7 @@ Function .onInit
   StrCpy $Lang ""
   StrCpy $Launch "0"
   StrCpy $R6 ""
+  System::Call 'kernel32::GetCurrentProcessId() i .R7'
   ${GetParameters} $R0
   ClearErrors
   ${GetOptions} $R0 "/TYPE=" $R1
@@ -214,24 +229,73 @@ Function .onInit
     SetRegView 64
     ${DisableX64FSRedirection}
   ${EndIf}
-  FileOpen $R6 "$WINDIR\Temp\vimora-install-trace.log" w
+  ; Keep the previous trace when it is small, start a new one when it got huge.
+  ${If} ${FileExists} "$WINDIR\Temp\vimora-install-trace.log"
+    FileOpen $0 "$WINDIR\Temp\vimora-install-trace.log" r
+    FileSeek $0 0 END $1
+    FileClose $0
+    ${If} $1 > 1048576
+      Delete "$WINDIR\Temp\vimora-install-trace.log"
+    ${EndIf}
+  ${EndIf}
+  FileOpen $R6 "$WINDIR\Temp\vimora-install-trace.log" a
   !insertmacro Trace "onInit: role=$Role lang=$Lang silent=$Silent clean=$CleanInstall launch=$Launch"
   ; The student program also serves as the setup window and the freeze check.
   InitPluginsDir
   SetOutPath "$PLUGINSDIR"
-  File "${BINDIR}\vimora-student.exe"
+  ; Windows Defender sees the setup window (an unsigned copy of the program in a temporary folder)
+  ; as unknown and can block or quarantine it; it can also block the new files. Exclude the
+  ; folders this installer writes to. When Defender is off, managed by a school policy, or the
+  ; command is not allowed, it just fails and the install goes on.
+  ReadEnvStr $2 PROGRAMDATA
+  StrCpy $R1 "$WINDIR\Temp\vimora-defender.cmd"
+  Delete "$R1"
+  FileOpen $0 "$R1" w
+  FileWrite $0 "@echo off$\r$\n"
+  FileWrite $0 "powershell -NoProfile -ExecutionPolicy Bypass -Command $\"Add-MpPreference -ExclusionPath '$INSTDIR','${LEGACY}','$PLUGINSDIR','$TEMP','$2\Vimora' -ErrorAction SilentlyContinue; Add-MpPreference -ExclusionProcess 'vimora-student.exe','vimora-teacher.exe' -ErrorAction SilentlyContinue; Add-MpPreference -ControlledFolderAccessAllowedApplications '$INSTDIR\vimora-student.exe','$INSTDIR\vimora-teacher.exe' -ErrorAction SilentlyContinue$\"$\r$\n"
+  FileClose $0
+  nsExec::ExecToStack '"$SYSDIR\cmd.exe" /c "$R1"'
+  Pop $0
+  Pop $1
+  Delete "$R1"
+  !insertmacro Trace "onInit: defender exclusions exit=$0"
+  ClearErrors
+  File /nonfatal "${BINDIR}\vimora-student.exe"
+  ${If} ${Errors}
+    !insertmacro Trace "onInit: setup window could not be extracted (antivirus?)"
+  ${EndIf}
   ${If} $Silent == "1"
     !insertmacro Trace "onInit: silent install, no setup-wizard"
     SetSilent silent
   ${Else}
+    Delete "$PLUGINSDIR\vimora-wizard.marker"
     !insertmacro Trace "onInit: opening setup-wizard"
-    ; 0 = installed, 1 = closed: done. Anything else (no window possible): the pages below.
-    ExecWait '"$PLUGINSDIR\vimora-student.exe" setup-wizard "$EXEPATH"' $0
+    ExecWait '"$PLUGINSDIR\vimora-student.exe" setup-wizard "$EXEPATH" "$PLUGINSDIR\vimora-wizard.marker"' $0
     !insertmacro Trace "onInit: setup-wizard exit=$0"
     ${If} $0 == 0
-    ${OrIf} $0 == 1
       FileClose $R6
       Quit
+    ${EndIf}
+    ${If} $0 == 1
+    ${AndIf} ${FileExists} "$PLUGINSDIR\vimora-wizard.marker"
+      ; The user closed the window: the install stops (the marker says the window did run).
+      FileClose $R6
+      Quit
+    ${EndIf}
+    ; The setup window never started (antivirus) or could not draw a window: plain pages below.
+    !insertmacro Trace "onInit: setup-wizard did not run; using the plain pages"
+    ${If} $Lang == ""
+      !insertmacro MUI_LANGDLL_DISPLAY
+      ${If} $LANGUAGE == ${LANG_SPANISH}
+        StrCpy $Lang "es"
+      ${ElseIf} $LANGUAGE == ${LANG_RUSSIAN}
+        StrCpy $Lang "ru"
+      ${ElseIf} $LANGUAGE == ${LANG_UZBEK}
+        StrCpy $Lang "uz"
+      ${Else}
+        StrCpy $Lang "en"
+      ${EndIf}
+      !insertmacro Trace "onInit: plain pages lang=$Lang"
     ${EndIf}
   ${EndIf}
 FunctionEnd
@@ -264,16 +328,21 @@ Function RolePageLeave
   ${EndIf}
   StrCpy $Launch "1"
 
-  ; Reinstalación limpia: primero se quita la versión anterior (a petición del usuario).
-  ${If} ${FileExists} "$INSTDIR\vimora-student.exe"
-  ${OrIf} ${FileExists} "$INSTDIR\vimora-client.exe"
-  ${OrIf} ${FileExists} "$INSTDIR\vimora-teacher.exe"
-    StrCpy $CleanInstall "0"
-    MessageBox MB_YESNO|MB_ICONQUESTION "$(CleanAsk)" /SD IDNO IDYES clean_yes
-    Goto clean_no
-    clean_yes:
+  ; Reinstalación limpia: primero se quita la versión anterior. Se propone por defecto (Sí):
+  ; instalar encima de una versión vieja que no se deja cerrar es lo que dejaba el instalador
+  ; colgado en los equipos del aula. La vinculación se conserva (se copia y se repone después).
+  ${If} $Silent != "1"
+    ${If} ${FileExists} "$INSTDIR\vimora-student.exe"
+    ${OrIf} ${FileExists} "$INSTDIR\vimora-client.exe"
+    ${OrIf} ${FileExists} "$INSTDIR\vimora-teacher.exe"
       StrCpy $CleanInstall "1"
-    clean_no:
+      MessageBox MB_YESNO|MB_ICONQUESTION "$(CleanAsk)" /SD IDYES IDYES clean_yes
+      StrCpy $CleanInstall "0"
+      Goto clean_done
+      clean_yes:
+        StrCpy $CleanInstall "1"
+      clean_done:
+    ${EndIf}
   ${EndIf}
 
   ; Detectar si ya existe una instalación y mostrar mensaje de actualización
@@ -359,6 +428,7 @@ Function InstallStudent
   Pop $0
   Pop $1
   !insertmacro Trace "install-student: C: free MB=$1"
+  StrCpy $StageOk "0"
   ClearErrors
   File /nonfatal "/oname=vimora-student.new.exe" "${BINDIR}\vimora-student.exe"
   ${If} ${Errors}
@@ -371,43 +441,66 @@ Function InstallStudent
     File /nonfatal "/oname=vimora-student.new.exe" "${BINDIR}\vimora-student.exe"
   ${EndIf}
   ${If} ${Errors}
-    DetailPrint "new program could not be written — keeping the installed one"
-    !insertmacro Trace "install-student: write attempt 2 FAILED; giving up"
-    FileClose $R6
-    StrCpy $R6 ""
-    MessageBox MB_OK|MB_ICONSTOP "$(SwapFailed)"
-  ${Else}
-    !insertmacro Trace "install-student: staged program written ok"
-    ${If} ${FileExists} "$INSTDIR\$ExeName"
-      ; The running copy protects itself: its guard gives only SYSTEM the right to end it,
-      ; so this installer (Administrators) cannot stop it, and Windows then refuses to rename
-      ; the file. Let a one-shot SYSTEM task end the copies and do the swap.
-      Call SwapFromSystem
-      !insertmacro Trace "install-student: swap finished ok=$SwapOk"
-    ${EndIf}
-    ${If} $SwapOk != "1"
-      ; Fallback (no permission to create the task): rename the running copy, as before.
-      ${If} ${FileExists} "$INSTDIR\$ExeName"
-        ClearErrors
-        Rename "$INSTDIR\$ExeName" "$INSTDIR\vimora-student.old-$9.exe"
-        ${If} ${Errors}
-          ; Still locked by a running agent or a scanner: end the copies and retry once.
-          nsExec::Exec '"$SYSDIR\taskkill.exe" /F /IM $ExeName'
-          Pop $0
-          Sleep 1000
-          Rename "$INSTDIR\$ExeName" "$INSTDIR\vimora-student.old-$9.exe"
-        ${EndIf}
-      ${EndIf}
+    ; A scanner still holds the folder: take it back once more and retry after a pause.
+    !insertmacro Trace "install-student: write attempt 2 FAILED; taking the folder back"
+    Sleep 1500
+    nsExec::Exec '"$SYSDIR\takeown.exe" /f "$INSTDIR" /r /d y'
+    Pop $0
+    nsExec::Exec '"$SYSDIR\icacls.exe" "$INSTDIR" /reset /T /C'
+    Pop $0
+    Delete "$INSTDIR\vimora-student.new.exe"
+    ClearErrors
+    File /nonfatal "/oname=vimora-student.new.exe" "${BINDIR}\vimora-student.exe"
+  ${EndIf}
+  ${If} ${Errors}
+    ; Still not written by us: try the copy Windows already has in the temporary folder (some
+    ; scanners let that pass) and let the SYSTEM task below put it in place.
+    !insertmacro Trace "install-student: write attempt 3 FAILED; trying the temporary copy"
+    ${If} ${FileExists} "$PLUGINSDIR\vimora-student.exe"
       ClearErrors
-      Rename "$INSTDIR\vimora-student.new.exe" "$INSTDIR\$ExeName"
-      ${If} ${Errors}
-        ; Put the old file back rather than leave the computer without a program.
-        ${If} ${FileExists} "$INSTDIR\vimora-student.old-$9.exe"
-          Rename "$INSTDIR\vimora-student.old-$9.exe" "$INSTDIR\$ExeName"
-        ${EndIf}
-        Delete "$INSTDIR\vimora-student.new.exe"
-        MessageBox MB_OK|MB_ICONSTOP "$(SwapFailed)"
+      CopyFiles /SILENT "$PLUGINSDIR\vimora-student.exe" "$INSTDIR\vimora-student.new.exe"
+      ${IfNot} ${Errors}
+        StrCpy $StageOk "1"
+        !insertmacro Trace "install-student: staged the temporary copy"
       ${EndIf}
+    ${EndIf}
+    ${If} $StageOk != "1"
+      !insertmacro Trace "install-student: no staged copy; the SYSTEM task will copy it"
+    ${EndIf}
+  ${Else}
+    StrCpy $StageOk "1"
+    !insertmacro Trace "install-student: staged program written ok"
+  ${EndIf}
+  ${If} $StageOk == "1"
+  ${OrIf} ${FileExists} "$INSTDIR\$ExeName"
+    ; The running copy protects itself: its guard gives only SYSTEM the right to end it,
+    ; so this installer (Administrators) cannot stop it, and Windows then refuses to rename
+    ; the file. Let a one-shot SYSTEM task end the copies and do the swap.
+    Call SwapFromSystem
+    !insertmacro Trace "install-student: swap finished ok=$SwapOk"
+  ${EndIf}
+  ${If} $SwapOk != "1"
+    ; Fallback (no permission to create the task): rename the running copy, as before.
+    ${If} ${FileExists} "$INSTDIR\$ExeName"
+      ClearErrors
+      Rename "$INSTDIR\$ExeName" "$INSTDIR\vimora-student.old-$9.exe"
+      ${If} ${Errors}
+        ; Still locked by a running agent or a scanner: end the copies and retry once.
+        nsExec::Exec '"$SYSDIR\taskkill.exe" /F /IM $ExeName'
+        Pop $0
+        Sleep 1000
+        Rename "$INSTDIR\$ExeName" "$INSTDIR\vimora-student.old-$9.exe"
+      ${EndIf}
+    ${EndIf}
+    ClearErrors
+    Rename "$INSTDIR\vimora-student.new.exe" "$INSTDIR\$ExeName"
+    ${If} ${Errors}
+      ; Put the old file back rather than leave the computer without a program.
+      ${If} ${FileExists} "$INSTDIR\vimora-student.old-$9.exe"
+        Rename "$INSTDIR\vimora-student.old-$9.exe" "$INSTDIR\$ExeName"
+      ${EndIf}
+      Delete "$INSTDIR\vimora-student.new.exe"
+      MessageBox MB_OK|MB_ICONSTOP "$(SwapFailed)"
     ${EndIf}
   ${EndIf}
   File "/oname=vimora.ico" "vimora.ico"
@@ -430,6 +523,14 @@ Function InstallStudent
   !insertmacro Step "setup"
   nsExec::Exec /TIMEOUT=90000 '"$INSTDIR\$ExeName" setup'
   Pop $0
+  ${If} $0 != "0"
+    !insertmacro Trace "install-student: setup exit=$0 (antivirus blocked the program?)"
+    ${If} $Silent != "1"
+      MessageBox MB_OK|MB_ICONEXCLAMATION "$(SetupFailed)" /SD IDOK
+    ${EndIf}
+  ${Else}
+    !insertmacro Trace "install-student: setup ok"
+  ${EndIf}
   ${If} $InPlace != "1"
     Call RemoveLegacyStudent
   ${EndIf}
@@ -510,6 +611,9 @@ Function SwapFromSystem
   FileWrite $0 "set $\"D=$INSTDIR$\"$\r$\n"
   FileWrite $0 "set $\"LOG=%WINDIR%\Temp\vimora-swap.log$\"$\r$\n"
   FileWrite $0 "echo --- %DATE% %TIME% >> $\"%LOG%$\"$\r$\n"
+  ; The installer may not have been able to write the staged copy (a scanner): take the copy
+  ; Windows already extracted to the temporary folder. SYSTEM reads that folder without trouble.
+  FileWrite $0 "if not exist $\"%D%vimora-student.new.exe$\" copy /y $\"$PLUGINSDIR\vimora-student.exe$\" $\"%D%vimora-student.new.exe$\" >nul 2>&1$\r$\n"
   ; The old copies are gone (KillPrevious): a short final pass makes sure no watchdog brought
   ; one back between the kill and this swap. It kills by program path, so the setup window
   ; running from the temporary folder is left alone.
@@ -615,6 +719,8 @@ Function CleanPreviousInstall
   !insertmacro Trace "clean: first kill finished"
   ; The old service leaves its folder readable by SYSTEM only: take it back so the uninstaller
   ; and the removal below can work.
+  nsExec::Exec '"$SYSDIR\attrib.exe" -R -S -H "$INSTDIR" /S /D'
+  Pop $0
   nsExec::Exec '"$SYSDIR\takeown.exe" /f "$INSTDIR" /r /d y'
   Pop $0
   nsExec::Exec '"$SYSDIR\icacls.exe" "$INSTDIR" /reset /T /C'
@@ -630,13 +736,13 @@ Function CleanPreviousInstall
   ${EndIf}
   ${If} ${FileExists} "$INSTDIR\uninstall.exe"
     DetailPrint "clean install: removing the previous version"
-    nsExec::Exec '"$INSTDIR\uninstall.exe" /S /BYTEACHER'
+    nsExec::Exec /TIMEOUT=60000 '"$INSTDIR\uninstall.exe" /S /BYTEACHER'
     Pop $0
     !insertmacro Trace "clean: uninstaller $INSTDIR exit=$0"
   ${ElseIf} ${FileExists} "${LEGACY}\uninstall.exe"
   ${AndIf} "${LEGACY}" != "$INSTDIR"
     DetailPrint "clean install: removing the previous version (legacy folder)"
-    nsExec::Exec '"${LEGACY}\uninstall.exe" /S /BYTEACHER'
+    nsExec::Exec /TIMEOUT=60000 '"${LEGACY}\uninstall.exe" /S /BYTEACHER'
     Pop $0
     !insertmacro Trace "clean: uninstaller ${LEGACY} exit=$0"
   ${Else}
@@ -663,13 +769,20 @@ Function CleanPreviousInstall
   StrCpy $KillFull "1"
   Call KillPrevious
   StrCpy $KillFull "0"
-  ; Anything still on disk (a locked file, a scanner) goes now.
+  ; Anything still on disk (a locked file, a scanner) goes now; the old folder that the new
+  ; program does not use is marked for removal at the next restart as a last resort.
   StrCpy $1 0
   ${Do}
     RMDir /r "$INSTDIR"
+    ${If} "${LEGACY}" != "$INSTDIR"
+      RMDir /r "${LEGACY}"
+    ${EndIf}
     Sleep 1000
     IntOp $1 $1 + 1
   ${LoopUntil} $1 >= 5
+  ${If} "${LEGACY}" != "$INSTDIR"
+    RMDir /r /REBOOTOK "${LEGACY}"
+  ${EndIf}
   !insertmacro Trace "clean: rmdir attempts=$1"
   ${If} ${FileExists} "$INSTDIR\vimora-student.exe"
   ${OrIf} ${FileExists} "$INSTDIR\vimora-client.exe"
@@ -767,7 +880,7 @@ Function DeleteOldFiles
   Delete "$INSTDIR\vimora-server.old.exe"
   FindFirst $0 $1 "$INSTDIR\vimora-*.old-*.exe"
   ${DoWhile} $1 != ""
-    Delete "$INSTDIR\$1"
+    Delete /REBOOTOK "$INSTDIR\$1"
     FindNext $0 $1
   ${Loop}
   FindClose $0
@@ -787,8 +900,16 @@ Function un.onInit
   ${If} ${FileExists} "$INSTDIR\vimora-student.exe"
   ${OrIf} ${FileExists} "$INSTDIR\vimora-client.exe"
     ${If} $ByTeacher != "1"
-      MessageBox MB_OK|MB_ICONSTOP "$(UnTeacherOnly)" /SD IDOK
-      Abort
+      ; Recovery path for a school technician: the uninstaller runs elevated, so a student
+      ; cannot use it, and an administrator may remove a stuck installation after confirming.
+      ${If} ${Silent}
+        MessageBox MB_OK|MB_ICONSTOP "$(UnTeacherOnly)" /SD IDOK
+        Abort
+      ${Else}
+        MessageBox MB_YESNO|MB_ICONEXCLAMATION "$(UnAdminAsk)" /SD IDNO IDYES un_admin_ok
+        Abort
+        un_admin_ok:
+      ${EndIf}
     ${EndIf}
   ${EndIf}
 FunctionEnd

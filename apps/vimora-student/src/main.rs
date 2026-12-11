@@ -116,7 +116,13 @@ enum Cmd {
     Test,
     /// Vimora's own setup window (started by the Windows installer).
     #[command(hide = true)]
-    SetupWizard { installer: String },
+    SetupWizard {
+        installer: String,
+        /// File the installer expects when this program really started. Windows Defender can
+        /// quarantine the copy in the temporary folder: the file is then missing and the
+        /// installer shows its own plain pages instead of thinking the user closed the window.
+        marker: Option<String>,
+    },
     /// Exit code 0 when this computer is frozen right now (UWF / Shadow Defender), 1 when not.
     #[command(hide = true)]
     IsFrozen,
@@ -237,7 +243,7 @@ fn main() -> anyhow::Result<()> {
         Some(Cmd::Unpair) => service::unpair(),
         Some(Cmd::Purge) => purge::run(),
         Some(Cmd::UpdateNow) => privileged::update_now(),
-        Some(Cmd::SetupWizard { installer }) => wizard::run(installer),
+        Some(Cmd::SetupWizard { installer, marker }) => wizard::run(installer, marker),
         Some(Cmd::IsFrozen) => std::process::exit(if shield::Shield::new().protected_now() {
             0
         } else {
