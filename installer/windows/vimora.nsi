@@ -64,14 +64,35 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 !define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Vimora"
 !define LEGACY "$PROGRAMFILES64\Vimora"
 
-; The step the installer is at, written for Vimora's service (it shows it to the teacher and
-; can tell a stuck installer from a slow one): %ProgramData%\Vimora\updates\install-step.txt.
+; One trace handle for the whole process. Each write is flushed so a failed install still
+; leaves its last real operation on disk. The wizard opens this same file.
+Var TraceFile
+!macro Trace message
+  FileWrite $TraceFile "${message}$\r$\n"
+  System::Call 'kernel32::FlushFileBuffers(i $TraceFile)'
+!macroend
 !macro Step name
   ReadEnvStr $R8 ProgramData
   CreateDirectory "$R8\Vimora\updates"
   FileOpen $R9 "$R8\Vimora\updates\install-step.txt" w
   FileWrite $R9 "${name}"
   FileClose $R9
+  !insertmacro Trace "step=${name}"
+!macroend
+; A failed install must leave the previous version able to run and update. KillPrevious leaves
+; every Vimora task disabled (persistently), so before aborting the install re-enables them and
+; runs the installed program's setup, which (re)creates every task enabled, then starts it.
+!macro RestoreService
+  nsExec::Exec '"$SYSDIR\schtasks.exe" /change /tn "Vimora Service Watchdog" /enable'
+  Pop $1
+  nsExec::Exec '"$SYSDIR\schtasks.exe" /change /tn "Vimora Service" /enable'
+  Pop $1
+  ${If} ${FileExists} "$INSTDIR\$ExeName"
+    nsExec::Exec /TIMEOUT=180000 '"$INSTDIR\$ExeName" setup'
+    Pop $1
+  ${EndIf}
+  nsExec::Exec '"$SYSDIR\schtasks.exe" /run /tn "Vimora Service"'
+  Pop $1
 !macroend
 
 Var Role        ; "student" | "teacher"
@@ -80,13 +101,13 @@ Var Lang        ; "uz" | "ru" | "en" | "es" | ""
 Var Launch
 Var ExeName     ; the student program's file name (old name when updated in place)
 Var InPlace
-Var SwapOk      ; "1" when a SYSTEM task put the staged student program in place
+Var SwapOk      ; "1" only after the SYSTEM task verifies the replacement
 Var KillFull    ; "1" when KillPrevious must also remove the old tasks and services for good
-Var CleanInstall ; "1" when the old version is removed before installing (reinstalación limpia)
-Var CleanRestore ; "1" when the config backup made before the clean install must be put back
+Var CleanInstall ; explicit destructive reinstall; never the update default
 Var ByTeacher
 Var RadioStudent
 Var RadioTeacher
+Var InstallMutex
 
 ; --- pages (only when Vimora's own setup window could not open) -------------------------------
 Page custom RolePage RolePageLeave
@@ -131,10 +152,22 @@ LangString SwapFailed ${LANG_UZBEK} "Dasturni almashtirib bo'lmadi: Vimora hali 
 LangString SwapFailed ${LANG_RUSSIAN} "Не удалось заменить программу: возможно, Vimora ещё запущена. Закройте Vimora и запустите установщик снова (или выберите чистую установку)."
 LangString SwapFailed ${LANG_ENGLISH} "Could not replace the program: Vimora may still be running. Close Vimora and run the installer again (or pick the clean install)."
 LangString SwapFailed ${LANG_SPANISH} "No se pudo reemplazar el programa: puede que Vimora siga abierto. Cierra Vimora y vuelve a ejecutar el instalador (o elige la reinstalación limpia)."
-LangString CleanAsk ${LANG_UZBEK} "Avvalgi Vimora o'chirib, qaytadan o'rnatilsinmi? (juftlik saqlanadi)"
-LangString CleanAsk ${LANG_RUSSIAN} "Удалить предыдущую Vimora и установить заново? (сопряжение сохранится)"
-LangString CleanAsk ${LANG_ENGLISH} "Remove the previous Vimora and install it again? (pairing is kept)"
-LangString CleanAsk ${LANG_SPANISH} "¿Eliminar la Vimora anterior y reinstalar de cero? (se conserva la vinculación)"
+LangString CleanAsk ${LANG_UZBEK} "Avvalgi Vimora butunlay o'chirilib, qaytadan o'rnatilsinmi? Juftlik va foydalanuvchi ma'lumotlari o'chadi."
+LangString CleanAsk ${LANG_RUSSIAN} "Полностью удалить прежнюю Vimora и установить заново? Сопряжение и данные пользователей будут удалены."
+LangString CleanAsk ${LANG_ENGLISH} "Completely remove the previous Vimora and reinstall? Pairing and per-user data will be deleted."
+LangString CleanAsk ${LANG_SPANISH} "¿Eliminar por completo la versión anterior y reinstalar? Se borrarán la vinculación y los datos de usuario."
+LangString InstallRunning ${LANG_UZBEK} "Boshqa Vimora o'rnatuvchisi ishlayapti. Uni tugatishini kuting."
+LangString InstallRunning ${LANG_RUSSIAN} "Другой установщик Vimora уже работает. Дождитесь его завершения."
+LangString InstallRunning ${LANG_ENGLISH} "Another Vimora installer is already running. Wait for it to finish."
+LangString InstallRunning ${LANG_SPANISH} "Ya hay otro instalador de Vimora en ejecución. Espere a que termine."
+LangString StopFailed ${LANG_UZBEK} "Eski Vimora nusxasini to'xtatib bo'lmadi. O'rnatish bekor qilindi; yangi fayl almashtirilmadi."
+LangString StopFailed ${LANG_RUSSIAN} "Не удалось остановить прежнюю Vimora. Установка отменена; новый файл не заменялся."
+LangString StopFailed ${LANG_ENGLISH} "The previous Vimora could not be stopped. Installation was cancelled before replacing it."
+LangString StopFailed ${LANG_SPANISH} "No se pudo detener la versión anterior. La instalación se canceló antes de reemplazarla."
+LangString SetupFailed ${LANG_UZBEK} "Dastur fayli yozildi, ammo xizmatni ro'yxatdan o'tkazib bo'lmadi. Registerni oching va qayta urinib ko'ring."
+LangString SetupFailed ${LANG_RUSSIAN} "Файл программы записан, но не удалось зарегистрировать службу. Откройте журнал и повторите попытку."
+LangString SetupFailed ${LANG_ENGLISH} "The program file was written, but service registration failed. Open the log and retry."
+LangString SetupFailed ${LANG_SPANISH} "El archivo del programa se escribió, pero no se pudo registrar el servicio. Abra el registro y reintente."
 
 ; --- start-up: command line, then Vimora's own setup window ------------------------------------
 Function .onInit
@@ -142,7 +175,20 @@ Function .onInit
   StrCpy $Silent "0"
   StrCpy $Lang ""
   StrCpy $Launch "0"
+  StrCpy $SwapOk "0"
+  StrCpy $KillFull "0"
+  StrCpy $CleanInstall "0"
+  StrCpy $InPlace "0"
+  System::Call 'kernel32::GetTickCount() i .r9'
+  ReadEnvStr $R8 ProgramData
+  ${If} $R8 == ""
+    StrCpy $R8 $TEMP
+  ${EndIf}
+  CreateDirectory "$R8\Vimora\updates"
+  FileOpen $TraceFile "$R8\Vimora\updates\install-trace.log" w
+  System::Call 'kernel32::GetCurrentProcessId() i .r7'
   ${GetParameters} $R0
+  !insertmacro Trace "onInit version=${VERSION} pid=$R7 cmd=$R0"
   ClearErrors
   ${GetOptions} $R0 "/TYPE=" $R1
   ${IfNot} ${Errors}
@@ -209,12 +255,24 @@ Function .onInit
   ${If} $Silent == "1"
     SetSilent silent
   ${Else}
-    ; 0 = installed, 1 = closed: done. Anything else (no window possible): the pages below.
+    ; 0 = installed, 1 = cancelled: return the same status. 2/3 mean no window, so only
+    ; those (and other pre-launch codes) fall back to the plain NSIS page. Real installer
+    ; failures (20+) must never reopen a second installer and hide the original error.
+    !insertmacro Trace "setup-wizard start"
     ExecWait '"$PLUGINSDIR\vimora-student.exe" setup-wizard "$EXEPATH"' $0
+    !insertmacro Trace "setup-wizard exit=$0"
     ${If} $0 == 0
     ${OrIf} $0 == 1
+      SetErrorLevel $0
+      FileClose $TraceFile
       Quit
     ${EndIf}
+    IntCmp $0 20 wizard_fatal wizard_fallback wizard_fallback
+    wizard_fatal:
+      SetErrorLevel $0
+      FileClose $TraceFile
+      Quit
+    wizard_fallback:
   ${EndIf}
 FunctionEnd
 
@@ -273,7 +331,25 @@ Function RolePageLeave
 FunctionEnd
 
 ; --- install -------------------------------------------------------------------------------------
+Function AcquireInstallLock
+  ; ?e pops GetLastError right after CreateMutexW: the plugin's own API calls between two
+  ; System::Call lines would overwrite the thread's last error, and ERROR_ALREADY_EXISTS
+  ; (183) would be missed — two installers running at once.
+  System::Call 'kernel32::CreateMutexW(i 0, i 0, w "Global\VimoraInstaller") i .r7 ?e'
+  Pop $0
+  StrCpy $InstallMutex $7
+  ${If} $InstallMutex == 0
+  ${OrIf} $0 == 183
+    !insertmacro Trace "another installer is active"
+    MessageBox MB_OK|MB_ICONSTOP "$(InstallRunning)" /SD IDOK
+    SetErrorLevel 25
+    Abort
+  ${EndIf}
+FunctionEnd
+
 Section "Vimora"
+  Call AcquireInstallLock
+  !insertmacro Trace "install role=$Role clean=$CleanInstall silent=$Silent"
   ${If} $Role == "teacher"
     Call InstallTeacher
   ${Else}
@@ -283,6 +359,9 @@ Section "Vimora"
   ${If} $Lang != ""
     WriteRegStr HKLM "Software\Vimora" "Language" $Lang
   ${EndIf}
+  !insertmacro Trace "install finished"
+  FileClose $TraceFile
+  System::Call 'kernel32::CloseHandle(i $InstallMutex)'
 SectionEnd
 
 ; Running programs can't be overwritten but can be renamed: move them aside, the new files go in.
@@ -290,8 +369,7 @@ Function InstallStudent
   !insertmacro Step "start"
   StrCpy $ExeName "vimora-student.exe"
   StrCpy $InPlace "0"
-  ; A student computer still in the old folder: updated there if it is frozen (or if that can't
-  ; be told — the safe way), moved here otherwise.
+  ; A frozen legacy student stays in its old folder; every ordinary update keeps its config.
   ${If} ${FileExists} "${LEGACY}\vimora-client.exe"
   ${AndIf} "${LEGACY}" != "$INSTDIR"
     nsExec::Exec '"$PLUGINSDIR\vimora-student.exe" is-frozen'
@@ -306,90 +384,90 @@ Function InstallStudent
     Call CleanPreviousInstall
   ${EndIf}
   SetOutPath "$INSTDIR"
-  ; Keep the watchdog from restarting the old service while files are swapped.
-  nsExec::Exec '"$SYSDIR\schtasks.exe" /change /tn "Vimora Service Watchdog" /disable'
-  Pop $0
-  nsExec::Exec '"$SYSDIR\schtasks.exe" /end /tn "Vimora Service"'
-  Pop $0
-  Sleep 1500
-  ; The program's folder is locked down by the service (only SYSTEM may change it): an
-  ; installer run by hand takes it back first.
   nsExec::Exec '"$SYSDIR\takeown.exe" /f "$INSTDIR" /r /d y'
   Pop $0
   nsExec::Exec '"$SYSDIR\icacls.exe" "$INSTDIR" /reset /T /C'
   Pop $0
   !insertmacro Step "files"
-  Call DeleteOldFiles
-  System::Call 'kernel32::GetTickCount() i .r9'
-  ; Stage the new program first: a silent update that wrote straight onto a name a running copy
-  ; still held failed without a word, and the old version stayed installed.
   Delete "$INSTDIR\vimora-student.new.exe"
   ClearErrors
   File "/oname=vimora-student.new.exe" "${BINDIR}\vimora-student.exe"
   ${If} ${Errors}
-    DetailPrint "new program could not be written — keeping the installed one"
-    MessageBox MB_OK|MB_ICONSTOP "$(SwapFailed)"
+  ${OrIfNot} ${FileExists} "$INSTDIR\vimora-student.new.exe"
+    !insertmacro Trace "staging failed"
+    !insertmacro RestoreService
+    !insertmacro Step "error"
+    SetErrorLevel 22
+    Abort "$(SwapFailed)"
+  ${EndIf}
+  !insertmacro Trace "staged student executable"
+  ${If} ${FileExists} "$INSTDIR\$ExeName"
+    Call SwapFromSystem
   ${Else}
-    ${If} ${FileExists} "$INSTDIR\$ExeName"
-      ; The running copy protects itself: its guard gives only SYSTEM the right to end it,
-      ; so this installer (Administrators) cannot stop it, and Windows then refuses to rename
-      ; the file. Let a one-shot SYSTEM task end the copies and do the swap.
-      Call SwapFromSystem
-    ${EndIf}
-    ${If} $SwapOk != "1"
-      ; Fallback (no permission to create the task): rename the running copy, as before.
-      ${If} ${FileExists} "$INSTDIR\$ExeName"
-        ClearErrors
-        Rename "$INSTDIR\$ExeName" "$INSTDIR\vimora-student.old-$9.exe"
-        ${If} ${Errors}
-          ; Still locked by a running agent or a scanner: end the copies and retry once.
-          nsExec::Exec '"$SYSDIR\taskkill.exe" /F /IM $ExeName'
-          Pop $0
-          Sleep 1000
-          Rename "$INSTDIR\$ExeName" "$INSTDIR\vimora-student.old-$9.exe"
-        ${EndIf}
-      ${EndIf}
-      ClearErrors
-      Rename "$INSTDIR\vimora-student.new.exe" "$INSTDIR\$ExeName"
-      ${If} ${Errors}
-        ; Put the old file back rather than leave the computer without a program.
-        ${If} ${FileExists} "$INSTDIR\vimora-student.old-$9.exe"
-          Rename "$INSTDIR\vimora-student.old-$9.exe" "$INSTDIR\$ExeName"
-        ${EndIf}
-        Delete "$INSTDIR\vimora-student.new.exe"
-        MessageBox MB_OK|MB_ICONSTOP "$(SwapFailed)"
-      ${EndIf}
+    ClearErrors
+    Rename "$INSTDIR\vimora-student.new.exe" "$INSTDIR\$ExeName"
+    ${IfNot} ${Errors}
+    ${AndIf} ${FileExists} "$INSTDIR\$ExeName"
+      StrCpy $SwapOk "1"
     ${EndIf}
   ${EndIf}
+  ${If} $SwapOk != "1"
+    !insertmacro Trace "replacement failed; previous executable restored when possible"
+    !insertmacro RestoreService
+    !insertmacro Step "error"
+    SetErrorLevel 22
+    Abort "$(SwapFailed)"
+  ${EndIf}
+  ClearErrors
   File "/oname=vimora.ico" "vimora.ico"
+  ${If} ${Errors}
+    ; Cosmetic: the program works without the icon. Never abort an update over it.
+    !insertmacro Trace "icon write failed (non-fatal)"
+  ${EndIf}
+  ClearErrors
   WriteUninstaller "$INSTDIR\uninstall.exe"
-  ; The new program is in place: the service is back at once (its registrations are made
-  ; right after, without anyone waiting for them), and the watchdog works again.
-  !insertmacro Step "restart"
+  ${If} ${Errors}
+    !insertmacro Trace "uninstaller write failed"
+    !insertmacro RestoreService
+    !insertmacro Step "error"
+    SetErrorLevel 22
+    Abort "$(SwapFailed)"
+  ${EndIf}
+  ; setup is the transaction that recreates and starts service, watchdog, sign-in start,
+  ; firewall and updater tasks. A missing/zero-looking marker is never treated as success.
+  !insertmacro Step "setup"
+  nsExec::Exec /TIMEOUT=180000 '"$INSTDIR\$ExeName" setup'
+  Pop $0
+  !insertmacro Trace "setup exit=$0"
+  ${If} $0 != "0"
+    ${If} ${FileExists} "$INSTDIR\vimora-student.old-$9.exe"
+      Delete "$INSTDIR\vimora-student.failed-$9.exe"
+      Rename "$INSTDIR\$ExeName" "$INSTDIR\vimora-student.failed-$9.exe"
+      Rename "$INSTDIR\vimora-student.old-$9.exe" "$INSTDIR\$ExeName"
+      Delete "$INSTDIR\vimora-student.failed-$9.exe"
+      !insertmacro Trace "setup failed; previous executable restored"
+      nsExec::Exec /TIMEOUT=180000 '"$INSTDIR\$ExeName" setup'
+      Pop $1
+    ${EndIf}
+    nsExec::Exec '"$SYSDIR\schtasks.exe" /change /tn "Vimora Service Watchdog" /enable'
+    Pop $1
+    nsExec::Exec '"$SYSDIR\schtasks.exe" /change /tn "Vimora Service" /enable'
+    Pop $1
+    nsExec::Exec '"$SYSDIR\schtasks.exe" /run /tn "Vimora Service"'
+    Pop $1
+    !insertmacro Step "error"
+    SetErrorLevel 23
+    Abort "$(SetupFailed)"
+  ${EndIf}
+  Call DeleteOldFiles
   nsExec::Exec '"$SYSDIR\schtasks.exe" /change /tn "Vimora Service Watchdog" /enable'
   Pop $0
-  ; KillPrevious switched every Vimora task off: the service task must be on again before it runs.
   nsExec::Exec '"$SYSDIR\schtasks.exe" /change /tn "Vimora Service" /enable'
-  Pop $0
-  nsExec::Exec '"$SYSDIR\schtasks.exe" /run /tn "Vimora Service"'
-  Pop $0
-  ${If} $CleanRestore == "1"
-    Call RestorePreviousConfig
-  ${EndIf}
-  ; The program registers itself: service, sign-in start, firewall, update checks, the files
-  ; folder and its (hidden) entry in the program list.
-  !insertmacro Step "setup"
-  nsExec::Exec /TIMEOUT=90000 '"$INSTDIR\$ExeName" setup'
   Pop $0
   ${If} $InPlace != "1"
     Call RemoveLegacyStudent
   ${EndIf}
   !insertmacro Step "done"
-  nsExec::Exec '"$SYSDIR\schtasks.exe" /change /tn "Vimora Service Watchdog" /enable'
-  Pop $0
-  ; The old version's tray copy still runs from the renamed file: start the new program now.
-  ; `single.rs` ends the previous copy, so the tray and its "About" show the new version at once
-  ; (an update that only replaced files left the old version on screen until the next logon).
   Exec '"$WINDIR\explorer.exe" "$INSTDIR\$ExeName"'
 FunctionEnd
 
@@ -398,14 +476,18 @@ FunctionEnd
 ; agent's guard only lets SYSTEM end it, so this runs from a one-shot SYSTEM task.
 ; $KillFull == "1" also unregisters the old scheduled tasks and deletes its services: the
 ; program is about to be removed for good.
-Function KillPrevious
-  Delete "$WINDIR\Temp\vimora-kill.cmd"
-  Delete "$WINDIR\Temp\vimora-kill-done.txt"
-  FileOpen $0 "$WINDIR\Temp\vimora-kill.cmd" w
+!macro KillPreviousFunction UN
+Function ${UN}KillPrevious
+  Delete "$WINDIR\Temp\vimora-kill-$9.cmd"
+  Delete "$WINDIR\Temp\vimora-kill-done-$9.txt"
+  ClearErrors
+  FileOpen $0 "$WINDIR\Temp\vimora-kill-$9.cmd" w
+  ${If} ${Errors}
+    Return
+  ${EndIf}
   FileWrite $0 "@echo off$\r$\n"
   FileWrite $0 "set $\"LOG=%WINDIR%\Temp\vimora-kill.log$\"$\r$\n"
-  FileWrite $0 "echo --- %DATE% %TIME% >> $\"%LOG%$\"$\r$\n"
-  ; Nothing may put the old program back while its files are replaced or removed.
+  FileWrite $0 "echo --- %DATE% %TIME% install=$9 full=$KillFull >> $\"%LOG%$\"$\r$\n"
   FileWrite $0 "powershell -NoProfile -ExecutionPolicy Bypass -Command $\"Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $$_.TaskName -match 'Vimora' -and $$_.TaskName -notmatch 'Vimora (Kill|Swap)' } | Disable-ScheduledTask -ErrorAction SilentlyContinue$\" >> $\"%LOG%$\" 2>&1$\r$\n"
   ${If} $KillFull == "1"
     FileWrite $0 "powershell -NoProfile -ExecutionPolicy Bypass -Command $\"Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $$_.TaskName -match 'Vimora' -and $$_.TaskName -notmatch 'Vimora (Kill|Swap)' } | ForEach-Object { Unregister-ScheduledTask -TaskName $$_.TaskName -TaskPath $$_.TaskPath -Confirm:$$false -ErrorAction SilentlyContinue }$\" >> $\"%LOG%$\" 2>&1$\r$\n"
@@ -415,28 +497,44 @@ Function KillPrevious
     FileWrite $0 "powershell -NoProfile -ExecutionPolicy Bypass -Command $\"Get-Service -ErrorAction SilentlyContinue | Where-Object { $$_.Name -match 'Vimora' -or $$_.DisplayName -match 'Vimora' } | ForEach-Object { $$null = sc.exe delete $$_.Name }$\" >> $\"%LOG%$\" 2>&1$\r$\n"
   ${EndIf}
   FileWrite $0 "for /l %%i in (1,1,25) do ($\r$\n"
-  FileWrite $0 "  powershell -NoProfile -ExecutionPolicy Bypass -Command $\"Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $$_.ExecutablePath -match '\\Vimora\\' } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }$\" >nul 2>&1$\r$\n"
+  FileWrite $0 "  powershell -NoProfile -ExecutionPolicy Bypass -Command $\"Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $$_.ExecutablePath -match '\\Vimora\\' } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }$\" >> $\"%LOG%$\" 2>&1$\r$\n"
   FileWrite $0 "  ping -n 2 127.0.0.1 >nul$\r$\n"
+  FileWrite $0 "  powershell -NoProfile -ExecutionPolicy Bypass -Command $\"if (@(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $$_.ExecutablePath -match '\\Vimora\\' }).Count -eq 0) { exit 0 } else { exit 1 }$\"$\r$\n"
+  FileWrite $0 "  if not errorlevel 1 goto stopped$\r$\n"
   FileWrite $0 ")$\r$\n"
-  FileWrite $0 "echo ok>$\"%WINDIR%\Temp\vimora-kill-done.txt$\"$\r$\n"
+  FileWrite $0 "echo fail>$\"%WINDIR%\Temp\vimora-kill-done-$9.txt$\"$\r$\n"
+  FileWrite $0 "exit /b 1$\r$\n"
+  FileWrite $0 ":stopped$\r$\n"
+  FileWrite $0 "echo ok>$\"%WINDIR%\Temp\vimora-kill-done-$9.txt$\"$\r$\n"
+  FileWrite $0 "exit /b 0$\r$\n"
   FileClose $0
-  nsExec::Exec '"$SYSDIR\schtasks.exe" /create /f /tn "Vimora Kill" /tr "cmd.exe /c $WINDIR\Temp\vimora-kill.cmd" /sc once /st 00:00 /ru SYSTEM /rl HIGHEST'
+  nsExec::Exec '"$SYSDIR\schtasks.exe" /create /f /tn "Vimora Kill $9" /tr "cmd.exe /c $WINDIR\Temp\vimora-kill-$9.cmd" /sc once /st 00:00 /ru SYSTEM /rl HIGHEST'
   Pop $0
-  nsExec::Exec '"$SYSDIR\schtasks.exe" /run /tn "Vimora Kill"'
+  ${If} $0 != "0"
+    Return
+  ${EndIf}
+  nsExec::Exec '"$SYSDIR\schtasks.exe" /run /tn "Vimora Kill $9"'
   Pop $0
+  ${If} $0 != "0"
+    Return
+  ${EndIf}
   StrCpy $1 0
   ${Do}
     Sleep 500
     IntOp $1 $1 + 1
-    ${If} ${FileExists} "$WINDIR\Temp\vimora-kill-done.txt"
+    ${If} ${FileExists} "$WINDIR\Temp\vimora-kill-done-$9.txt"
       ${Break}
     ${EndIf}
-  ${LoopUntil} $1 >= 240
-  nsExec::Exec '"$SYSDIR\schtasks.exe" /delete /f /tn "Vimora Kill"'
+  ; The batch's worst case on a slow PC (an AV scanning every kill) is ~135 s: waiting only
+  ; 90 s produced a false "stop failed" that aborted real updates.
+  ${LoopUntil} $1 >= 300
+  nsExec::Exec '"$SYSDIR\schtasks.exe" /delete /f /tn "Vimora Kill $9"'
   Pop $0
-  Delete "$WINDIR\Temp\vimora-kill.cmd"
-  Delete "$WINDIR\Temp\vimora-kill-done.txt"
+  Delete "$WINDIR\Temp\vimora-kill-$9.cmd"
 FunctionEnd
+!macroend
+!insertmacro KillPreviousFunction ""
+!insertmacro KillPreviousFunction "un."
 
 ; Ends the running student copies and swaps the staged vimora-student.new.exe into place. Runs
 ; from a one-shot SYSTEM task because the agent's guard denies PROCESS_TERMINATE to everyone
@@ -445,65 +543,98 @@ FunctionEnd
 ; vimora-student.new.exe next to the installed copy.
 Function SwapFromSystem
   StrCpy $SwapOk "0"
-  Delete "$WINDIR\Temp\vimora-swap.cmd"
-  Delete "$INSTDIR\vimora-swap-done.txt"
-  FileOpen $0 "$WINDIR\Temp\vimora-swap.cmd" w
-  FileWrite $0 "@echo off$\r$\n"
-  FileWrite $0 "set $\"D=$INSTDIR$\"$\r$\n"
-  ; The old copies are gone (KillPrevious): a short final pass makes sure no watchdog brought
-  ; one back between the kill and this swap. It kills by program path, so the setup window
-  ; running from the temporary folder is left alone.
-  FileWrite $0 "for /l %%i in (1,1,5) do ($\r$\n"
-  FileWrite $0 "  powershell -NoProfile -ExecutionPolicy Bypass -Command $\"Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $$_.ExecutablePath -match '\\Vimora\\' } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }$\" >nul 2>&1$\r$\n"
-  FileWrite $0 "  ping -n 2 127.0.0.1 >nul$\r$\n"
-  FileWrite $0 ")$\r$\n"
-  FileWrite $0 "if exist $\"%D%\$ExeName$\" move /y $\"%D%\$ExeName$\" $\"%D%\vimora-student.old-%RANDOM%.exe$\" >nul 2>&1$\r$\n"
-  FileWrite $0 "move /y $\"%D%vimora-student.new.exe$\" $\"%D%\$ExeName$\" >nul 2>&1$\r$\n"
-  FileWrite $0 "if exist $\"%D%\$ExeName$\" (echo ok>$\"%D%vimora-swap-done.txt$\") else (echo fail>$\"%D%vimora-swap-done.txt$\")$\r$\n"
-  FileClose $0
-  ; Stop the old copies and their watchdog before the swap task runs; the task itself only has
-  ; to end anything that came back in the last second and move the files.
   StrCpy $KillFull "0"
   Call KillPrevious
-  nsExec::Exec '"$SYSDIR\schtasks.exe" /create /f /tn "Vimora Swap" /tr "cmd.exe /c $WINDIR\Temp\vimora-swap.cmd" /sc once /st 00:00 /ru SYSTEM /rl HIGHEST'
+  ClearErrors
+  FileOpen $0 "$WINDIR\Temp\vimora-kill-done-$9.txt" r
+  ${If} ${Errors}
+    !insertmacro Trace "stop task produced no result"
+    Return
+  ${EndIf}
+  FileRead $0 $2
+  FileClose $0
+  StrCpy $2 $2 2
+  ${If} $2 != "ok"
+    !insertmacro Trace "stop task failed"
+    Return
+  ${EndIf}
+  Delete "$WINDIR\Temp\vimora-kill-done-$9.txt"
+  Delete "$WINDIR\Temp\vimora-swap-$9.cmd"
+  Delete "$WINDIR\Temp\vimora-swap-done-$9.txt"
+  ClearErrors
+  FileOpen $0 "$WINDIR\Temp\vimora-swap-$9.cmd" w
+  ${If} ${Errors}
+    Return
+  ${EndIf}
+  FileWrite $0 "@echo off$\r$\n"
+  FileWrite $0 "set $\"D=$INSTDIR$\"$\r$\n"
+  FileWrite $0 "set $\"N=$ExeName$\"$\r$\n"
+  FileWrite $0 "set $\"O=vimora-student.old-$9.exe$\"$\r$\n"
+  FileWrite $0 "set $\"DONE=%WINDIR%\Temp\vimora-swap-done-$9.txt$\"$\r$\n"
+  FileWrite $0 "set $\"LOG=%WINDIR%\Temp\vimora-swap.log$\"$\r$\n"
+  FileWrite $0 "echo --- %DATE% %TIME% dir=$\"%D%$\" exe=$\"%N%$\" >> $\"%LOG%$\"$\r$\n"
+  FileWrite $0 "if not exist $\"%D%\vimora-student.new.exe$\" goto fail$\r$\n"
+  FileWrite $0 "powershell -NoProfile -ExecutionPolicy Bypass -Command $\"Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $$_.ExecutablePath -match '\\Vimora\\' } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }$\" >> $\"%LOG%$\" 2>&1$\r$\n"
+  FileWrite $0 "ping -n 2 127.0.0.1 >nul$\r$\n"
+  FileWrite $0 "if exist $\"%D%\%N%$\" move /y $\"%D%\%N%$\" $\"%D%\%O%$\" >> $\"%LOG%$\" 2>&1$\r$\n"
+  FileWrite $0 "if errorlevel 1 goto fail$\r$\n"
+  FileWrite $0 "move /y $\"%D%\vimora-student.new.exe$\" $\"%D%\%N%$\" >> $\"%LOG%$\" 2>&1$\r$\n"
+  FileWrite $0 "if errorlevel 1 goto restore_fail$\r$\n"
+  FileWrite $0 "if exist $\"%D%\vimora-student.new.exe$\" goto restore_fail$\r$\n"
+  FileWrite $0 "if not exist $\"%D%\%N%$\" goto restore_fail$\r$\n"
+  FileWrite $0 "echo ok>$\"%DONE%$\"$\r$\n"
+  FileWrite $0 "echo swap-ok >> $\"%LOG%$\"$\r$\n"
+  FileWrite $0 "exit /b 0$\r$\n"
+  FileWrite $0 ":restore_fail$\r$\n"
+  FileWrite $0 "if exist $\"%D%\%O%$\" move /y $\"%D%\%O%$\" $\"%D%\%N%$\" >> $\"%LOG%$\" 2>&1$\r$\n"
+  FileWrite $0 ":fail$\r$\n"
+  FileWrite $0 "echo fail>$\"%DONE%$\"$\r$\n"
+  FileWrite $0 "echo swap-fail >> $\"%LOG%$\"$\r$\n"
+  FileWrite $0 "exit /b 1$\r$\n"
+  FileClose $0
+  nsExec::Exec '"$SYSDIR\schtasks.exe" /create /f /tn "Vimora Swap $9" /tr "cmd.exe /c $WINDIR\Temp\vimora-swap-$9.cmd" /sc once /st 00:00 /ru SYSTEM /rl HIGHEST'
   Pop $0
-  nsExec::Exec '"$SYSDIR\schtasks.exe" /run /tn "Vimora Swap"'
+  ${If} $0 != "0"
+    !insertmacro Trace "swap task create exit=$0"
+    Return
+  ${EndIf}
+  nsExec::Exec '"$SYSDIR\schtasks.exe" /run /tn "Vimora Swap $9"'
   Pop $0
+  ${If} $0 != "0"
+    !insertmacro Trace "swap task run exit=$0"
+    Goto swap_cleanup
+  ${EndIf}
   StrCpy $1 0
   ${Do}
     Sleep 500
     IntOp $1 $1 + 1
-    ${If} ${FileExists} "$INSTDIR\vimora-swap-done.txt"
+    ${If} ${FileExists} "$WINDIR\Temp\vimora-swap-done-$9.txt"
       ${Break}
     ${EndIf}
   ${LoopUntil} $1 >= 120
-  ${If} ${FileExists} "$INSTDIR\vimora-swap-done.txt"
-    FileOpen $0 "$INSTDIR\vimora-swap-done.txt" r
+  ClearErrors
+  FileOpen $0 "$WINDIR\Temp\vimora-swap-done-$9.txt" r
+  ${IfNot} ${Errors}
     FileRead $0 $2
     FileClose $0
     StrCpy $2 $2 2
     ${If} $2 == "ok"
-      StrCpy $SwapOk "1"
-    ${EndIf}
-  ${Else}
-    ; The task could not be read back but did the swap: the staged file is gone.
-    ${IfNot} ${FileExists} "$INSTDIR\vimora-student.new.exe"
+    ${AndIfNot} ${FileExists} "$INSTDIR\vimora-student.new.exe"
     ${AndIf} ${FileExists} "$INSTDIR\$ExeName"
       StrCpy $SwapOk "1"
     ${EndIf}
   ${EndIf}
-  nsExec::Exec '"$SYSDIR\schtasks.exe" /delete /f /tn "Vimora Swap"'
+  swap_cleanup:
+  !insertmacro Trace "swap verified=$SwapOk"
+  nsExec::Exec '"$SYSDIR\schtasks.exe" /delete /f /tn "Vimora Swap $9"'
   Pop $0
-  Delete "$WINDIR\Temp\vimora-swap.cmd"
-  Delete "$INSTDIR\vimora-swap-done.txt"
-  ${If} $SwapOk == "1"
-    ; The replaced copies are no longer running: they can go now, not at the next update.
-    FindFirst $0 $1 "$INSTDIR\vimora-student.old-*.exe"
-    ${DoWhile} $1 != ""
-      Delete "$INSTDIR\$1"
-      FindNext $0 $1
-    ${Loop}
-    FindClose $0
+  Delete "$WINDIR\Temp\vimora-swap-$9.cmd"
+  Delete "$WINDIR\Temp\vimora-swap-done-$9.txt"
+  ${If} $SwapOk != "1"
+    ${IfNot} ${FileExists} "$INSTDIR\$ExeName"
+    ${AndIf} ${FileExists} "$INSTDIR\vimora-student.old-$9.exe"
+      Rename "$INSTDIR\vimora-student.old-$9.exe" "$INSTDIR\$ExeName"
+    ${EndIf}
   ${EndIf}
 FunctionEnd
 
@@ -530,83 +661,134 @@ FunctionEnd
 ; (silencioso, con /BYTEACHER) y borra lo que quede. La configuración se repone al final, así
 ; el PC sigue vinculado a su profesor.
 Function CleanPreviousInstall
-  ReadEnvStr $0 ProgramData
-  RMDir /r "$TEMP\vimora-config-backup"
-  ${If} $0 != ""
-    CreateDirectory "$TEMP\vimora-config-backup"
-    nsExec::ExecToLog '"$SYSDIR\robocopy.exe" "$0\Vimora" "$TEMP\vimora-config-backup" /E /NFL /NDL /NJH /NJS /NP'
-    Pop $0
-  ${EndIf}
-  ; An old copy that keeps restarting itself (a watchdog, a protected agent) is exactly what
-  ; made the in-place update fail: end everything first, then let its own uninstaller run.
-  DetailPrint "clean install: stopping the previous version"
+  ; Explicit destructive choice only. Ordinary updates never enter this function and never
+  ; delete service.json, pairing or per-user configuration.
+  !insertmacro Trace "explicit clean install started"
   StrCpy $KillFull "0"
   Call KillPrevious
-  ; The old service leaves its folder readable by SYSTEM only: take it back so the uninstaller
-  ; and the removal below can work.
+  ClearErrors
+  FileOpen $0 "$WINDIR\Temp\vimora-kill-done-$9.txt" r
+  ${If} ${Errors}
+    !insertmacro RestoreService
+    SetErrorLevel 24
+    Abort "$(StopFailed)"
+  ${EndIf}
+  FileRead $0 $2
+  FileClose $0
+  StrCpy $2 $2 2
+  ${If} $2 != "ok"
+    !insertmacro RestoreService
+    SetErrorLevel 24
+    Abort "$(StopFailed)"
+  ${EndIf}
+  Delete "$WINDIR\Temp\vimora-kill-done-$9.txt"
   nsExec::Exec '"$SYSDIR\takeown.exe" /f "$INSTDIR" /r /d y'
   Pop $0
   nsExec::Exec '"$SYSDIR\icacls.exe" "$INSTDIR" /reset /T /C'
   Pop $0
   ${If} ${FileExists} "$INSTDIR\uninstall.exe"
-    DetailPrint "clean install: removing the previous version"
     nsExec::Exec '"$INSTDIR\uninstall.exe" /S /BYTEACHER'
     Pop $0
-    ; The uninstaller starts a copy of itself and returns at once: wait for the program files
-    ; to go away (30 s at most).
+    ${If} $0 == "3"
+      SetErrorLevel 24
+      Abort "$(UnFrozen)"
+    ${EndIf}
     StrCpy $1 0
     ${Do}
       Sleep 1000
       IntOp $1 $1 + 1
       ${IfNot} ${FileExists} "$INSTDIR\vimora-student.exe"
       ${AndIfNot} ${FileExists} "$INSTDIR\vimora-client.exe"
+      ${AndIfNot} ${FileExists} "$INSTDIR\uninstall.exe"
         ${Break}
       ${EndIf}
-    ${LoopUntil} $1 >= 30
+    ${LoopUntil} $1 >= 45
+  ${ElseIf} ${FileExists} "$INSTDIR\$ExeName"
+    nsExec::Exec /TIMEOUT=90000 '"$INSTDIR\$ExeName" purge'
+    Pop $0
+    ${If} $0 == "3"
+      SetErrorLevel 24
+      Abort "$(UnFrozen)"
+    ${EndIf}
   ${EndIf}
-  ; The uninstaller may have left services or tasks that start the old program again: end
-  ; them, unregister the tasks and delete the services now.
-  DetailPrint "clean install: removing what the uninstaller left"
   StrCpy $KillFull "1"
   Call KillPrevious
   StrCpy $KillFull "0"
-  ; Anything still on disk (a locked file, a scanner) goes now.
+  ClearErrors
+  FileOpen $0 "$WINDIR\Temp\vimora-kill-done-$9.txt" r
+  ${If} ${Errors}
+    !insertmacro RestoreService
+    SetErrorLevel 24
+    Abort "$(StopFailed)"
+  ${EndIf}
+  FileRead $0 $2
+  FileClose $0
+  StrCpy $2 $2 2
+  ${If} $2 != "ok"
+    !insertmacro RestoreService
+    SetErrorLevel 24
+    Abort "$(StopFailed)"
+  ${EndIf}
+  Delete "$WINDIR\Temp\vimora-kill-done-$9.txt"
   StrCpy $1 0
   ${Do}
     RMDir /r "$INSTDIR"
-    Sleep 1000
+    Sleep 500
     IntOp $1 $1 + 1
-  ${LoopUntil} $1 >= 5
-  StrCpy $CleanRestore "1"
-FunctionEnd
-
-; Puts back the configuration saved by CleanPreviousInstall (service.json keeps the pairing).
-Function RestorePreviousConfig
-  ReadEnvStr $0 ProgramData
-  ${If} $0 != ""
-    ${If} ${FileExists} "$TEMP\vimora-config-backup\service.json"
-      nsExec::ExecToLog '"$SYSDIR\robocopy.exe" "$TEMP\vimora-config-backup" "$0\Vimora" /E /NFL /NDL /NJH /NJS /NP'
-      Pop $0
+    ${IfNot} ${FileExists} "$INSTDIR\vimora-student.exe"
+    ${AndIfNot} ${FileExists} "$INSTDIR\vimora-client.exe"
+    ${AndIfNot} ${FileExists} "$INSTDIR\uninstall.exe"
+      ${Break}
     ${EndIf}
+  ${LoopUntil} $1 >= 10
+  ${If} ${FileExists} "$INSTDIR\vimora-student.exe"
+  ${OrIf} ${FileExists} "$INSTDIR\vimora-client.exe"
+  ${OrIf} ${FileExists} "$INSTDIR\uninstall.exe"
+    !insertmacro RestoreService
+    SetErrorLevel 24
+    Abort "$(StopFailed)"
   ${EndIf}
-  RMDir /r "$TEMP\vimora-config-backup"
-  StrCpy $CleanRestore "0"
+  !insertmacro Trace "explicit clean install removed previous files and configuration"
 FunctionEnd
 
 Function InstallTeacher
   SetOutPath "$INSTDIR"
-  System::Call 'kernel32::GetTickCount() i .r9'
-  ${If} ${FileExists} "$INSTDIR\vimora-teacher.exe"
-    Rename "$INSTDIR\vimora-teacher.exe" "$INSTDIR\vimora-teacher.old-$9.exe"
+  !insertmacro Step "files"
+  Delete "$INSTDIR\vimora-teacher.new.exe"
+  ClearErrors
+  File "/oname=vimora-teacher.new.exe" "${BINDIR}\vimora-teacher.exe"
+  ${If} ${Errors}
+  ${OrIfNot} ${FileExists} "$INSTDIR\vimora-teacher.new.exe"
+    SetErrorLevel 22
+    Abort "$(SwapFailed)"
   ${EndIf}
-  File "${BINDIR}\vimora-teacher.exe"
-  File "/oname=vimora.ico" "vimora.ico"
-  WriteUninstaller "$INSTDIR\uninstall.exe"
-  ; A teacher from the previous version may still run from the renamed file: end it so the
-  ; launch below really starts the new one (the single-instance "show" would keep the old).
   nsExec::Exec '"$SYSDIR\taskkill.exe" /F /IM vimora-teacher.exe'
   Pop $0
-  Sleep 1000
+  Sleep 500
+  ${If} ${FileExists} "$INSTDIR\vimora-teacher.exe"
+    ClearErrors
+    Rename "$INSTDIR\vimora-teacher.exe" "$INSTDIR\vimora-teacher.old-$9.exe"
+    ${If} ${Errors}
+      SetErrorLevel 22
+      Abort "$(SwapFailed)"
+    ${EndIf}
+  ${EndIf}
+  ClearErrors
+  Rename "$INSTDIR\vimora-teacher.new.exe" "$INSTDIR\vimora-teacher.exe"
+  ${If} ${Errors}
+    ${If} ${FileExists} "$INSTDIR\vimora-teacher.old-$9.exe"
+      Rename "$INSTDIR\vimora-teacher.old-$9.exe" "$INSTDIR\vimora-teacher.exe"
+    ${EndIf}
+    SetErrorLevel 22
+    Abort "$(SwapFailed)"
+  ${EndIf}
+  ClearErrors
+  File "/oname=vimora.ico" "vimora.ico"
+  ${If} ${Errors}
+    SetErrorLevel 22
+    Abort "$(SwapFailed)"
+  ${EndIf}
+  WriteUninstaller "$INSTDIR\uninstall.exe"
   ; Student computers connect on TCP 47801.
   nsExec::Exec '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name="Vimora Console"'
   Pop $0
@@ -664,6 +846,8 @@ FunctionEnd
 ; --- uninstall -----------------------------------------------------------------------------------
 Function un.onInit
   StrCpy $ByTeacher "0"
+  StrCpy $KillFull "0"
+  System::Call 'kernel32::GetTickCount() i .r9'
   ${GetParameters} $R0
   ClearErrors
   ${GetOptions} $R0 "/BYTEACHER" $R1
@@ -690,7 +874,8 @@ Section "Uninstall"
   Pop $0
   nsExec::Exec '"$SYSDIR\taskkill.exe" /F /IM vimora-server.exe'
   Pop $0
-  ; Nothing of Vimora may stay: settings it changed, pairing, every user's files.
+  ; Stop protected student processes as SYSTEM before purge/delete. On a frozen PC keep the
+  ; registrations intact: purge disables the filter and the service finishes after restart.
   StrCpy $ExeName ""
   ${If} ${FileExists} "$INSTDIR\vimora-student.exe"
     StrCpy $ExeName "vimora-student.exe"
@@ -698,28 +883,55 @@ Section "Uninstall"
     StrCpy $ExeName "vimora-client.exe"
   ${EndIf}
   ${If} $ExeName != ""
-    nsExec::Exec '"$SYSDIR\schtasks.exe" /change /tn "Vimora Service Watchdog" /disable'
+    nsExec::Exec '"$INSTDIR\$ExeName" is-frozen'
     Pop $0
-    nsExec::Exec '"$SYSDIR\taskkill.exe" /F /IM $ExeName'
-    Pop $0
-    nsExec::ExecToLog '"$INSTDIR\$ExeName" purge'
-    Pop $0
-    ${If} $0 == 3
-      ; Frozen (UWF / Shadow Defender): deleting now would come back after a restart. The
-      ; freeze is switched off; after the restart the service finishes the uninstall.
+    ${If} $0 == "0"
+      nsExec::Exec /TIMEOUT=90000 '"$INSTDIR\$ExeName" purge'
+      Pop $0
       nsExec::Exec '"$SYSDIR\schtasks.exe" /change /tn "Vimora Service Watchdog" /enable'
-      Pop $0
+      Pop $1
       nsExec::Exec '"$SYSDIR\schtasks.exe" /run /tn "Vimora Service"'
-      Pop $0
+      Pop $1
       MessageBox MB_OK|MB_ICONINFORMATION "$(UnFrozen)" /SD IDOK
       SetErrorLevel 3
       Quit
     ${EndIf}
+    StrCpy $KillFull "1"
+    Call un.KillPrevious
+    StrCpy $KillFull "0"
+    ClearErrors
+    FileOpen $0 "$WINDIR\Temp\vimora-kill-done-$9.txt" r
+    ${If} ${Errors}
+      nsExec::Exec /TIMEOUT=90000 '"$INSTDIR\$ExeName" setup'
+      Pop $1
+      MessageBox MB_OK|MB_ICONSTOP "$(StopFailed)" /SD IDOK
+      SetErrorLevel 27
+      Abort
+    ${EndIf}
+    FileRead $0 $2
+    FileClose $0
+    StrCpy $2 $2 2
+    Delete "$WINDIR\Temp\vimora-kill-done-$9.txt"
+    ${If} $2 != "ok"
+      nsExec::Exec /TIMEOUT=90000 '"$INSTDIR\$ExeName" setup'
+      Pop $1
+      MessageBox MB_OK|MB_ICONSTOP "$(StopFailed)" /SD IDOK
+      SetErrorLevel 27
+      Abort
+    ${EndIf}
+    nsExec::Exec '"$SYSDIR\takeown.exe" /f "$INSTDIR" /r /d y'
+    Pop $0
+    nsExec::Exec '"$SYSDIR\icacls.exe" "$INSTDIR" /reset /T /C'
+    Pop $0
+    nsExec::Exec /TIMEOUT=90000 '"$INSTDIR\$ExeName" purge'
+    Pop $0
+    ${If} $0 != "0"
+      nsExec::Exec /TIMEOUT=90000 '"$INSTDIR\$ExeName" setup'
+      Pop $1
+      SetErrorLevel 27
+      Abort
+    ${EndIf}
   ${EndIf}
-  nsExec::Exec '"$SYSDIR\taskkill.exe" /F /IM vimora-student.exe'
-  Pop $0
-  nsExec::Exec '"$SYSDIR\taskkill.exe" /F /IM vimora-client.exe'
-  Pop $0
   nsExec::Exec '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name="Vimora Console"'
   Pop $0
   nsExec::Exec '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name="Vimora Agent"'
@@ -755,6 +967,13 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\Vimora.lnk"
   Delete "$DESKTOP\Vimora.lnk"
   RMDir /r /REBOOTOK "$INSTDIR"
+  ${If} "${LEGACY}" != "$INSTDIR"
+    ${If} ${FileExists} "${LEGACY}\vimora-server.exe"
+      Delete /REBOOTOK "${LEGACY}\vimora-client.exe"
+    ${Else}
+      RMDir /r /REBOOTOK "${LEGACY}"
+    ${EndIf}
+  ${EndIf}
   ReadEnvStr $0 ProgramData
   ${If} $0 != ""
     RMDir /r "$0\Vimora"

@@ -5,3 +5,4 @@
 
 # Copia cifrada de la clave de firma (nunca al repo)
 vimora-release.7z
+.cargo-home/

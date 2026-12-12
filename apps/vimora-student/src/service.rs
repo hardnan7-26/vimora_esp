@@ -346,32 +346,34 @@ fn cleanup_old_binaries() {
 /// back, an older version may have pointed it elsewhere).
 fn ensure_updater_tasks() {
     #[cfg(windows)]
-    {
-        let Ok(exe) = std::env::current_exe() else {
-            return;
-        };
-        // The PowerShell updater of 0.3.22–0.3.26 is replaced by the program itself.
-        if let Some(dir) = exe.parent() {
-            let _ = std::fs::remove_file(dir.join("vimora-update.ps1"));
-        }
-        let tr = format!("\"{}\" update-now", exe.display());
-        for (name, schedule) in [
-            ("Vimora Updater", &["/sc", "hourly", "/mo", "4"][..]),
-            (
-                "Vimora Updater Boot",
-                &["/sc", "onstart", "/delay", "0005:00"][..],
-            ),
-        ] {
-            // Always written again: points at the current program, whatever an older version
-            // registered there.
-            let mut args = vec!["/create", "/tn", name, "/tr", &tr];
-            args.extend_from_slice(schedule);
-            args.extend_from_slice(&["/ru", "SYSTEM", "/rl", "HIGHEST", "/f"]);
-            if let Err(e) = crate::sh::run_ok("schtasks", &args) {
-                tracing::warn!("updater task {name}: {e:#}");
-            }
-        }
+    if let Err(e) = register_updater_tasks() {
+        tracing::warn!("updater tasks: {e:#}");
     }
+}
+
+/// Setup validates these registrations instead of merely logging a failure. The service's
+/// later self-healing pass remains best-effort so a temporary scheduler error is not fatal.
+#[cfg(windows)]
+fn register_updater_tasks() -> Result<()> {
+    let exe = std::env::current_exe()?;
+    if let Some(dir) = exe.parent() {
+        let _ = std::fs::remove_file(dir.join("vimora-update.ps1"));
+    }
+    let tr = format!("\"{}\" update-now", exe.display());
+    for (name, schedule) in [
+        ("Vimora Updater", &["/sc", "hourly", "/mo", "4"][..]),
+        (
+            "Vimora Updater Boot",
+            &["/sc", "onstart", "/delay", "0005:00"][..],
+        ),
+    ] {
+        let mut args = vec!["/create", "/tn", name, "/tr", &tr];
+        args.extend_from_slice(schedule);
+        args.extend_from_slice(&["/ru", "SYSTEM", "/rl", "HIGHEST", "/f"]);
+        crate::sh::run_ok("schtasks", &args)
+            .with_context(|| format!("no se pudo registrar la tarea {name}"))?;
+    }
+    Ok(())
 }
 
 /// Windows: the program's folder can be read and run by everyone but only changed by SYSTEM
@@ -710,7 +712,7 @@ fn register() -> Result<()> {
         ],
     )?;
     // Restart if it ever stops: re-run every minute as a watchdog (a second instance exits on bind).
-    let _ = crate::sh::run(
+    crate::sh::run_ok(
         "schtasks",
         &[
             "/create",
@@ -728,7 +730,7 @@ fn register() -> Result<()> {
             "HIGHEST",
             "/f",
         ],
-    );
+    )?;
     // schtasks' defaults would stop the service on battery power (laptops!), never start it
     // there, and kill it after 3 days: lift all of that. And the student program itself: started
     // by the scheduler the moment any user signs in (earlier than the Run key, which waits for
@@ -736,7 +738,8 @@ fn register() -> Result<()> {
     // themselves (`single.rs`). One PowerShell run for both (each start of it takes seconds).
     let agent_exe = exe.replace('\'', "''");
     let (ok, out) = crate::sh::script(&format!(
-        "$s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries \
+        "$ErrorActionPreference = 'Stop'; \
+         $s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries \
          -ExecutionTimeLimit ([TimeSpan]::Zero) -StartWhenAvailable -MultipleInstances IgnoreNew \
          -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1); \
          foreach ($n in 'Vimora Service','Vimora Service Watchdog') {{ \
@@ -749,11 +752,25 @@ fn register() -> Result<()> {
     ))
     .unwrap_or((false, String::new()));
     if !ok {
-        tracing::warn!("task settings: {}", crate::sh::tail(&out, 2));
+        anyhow::bail!(
+            "no se pudieron registrar las tareas del alumno: {}",
+            crate::sh::tail(&out, 4)
+        );
     }
-    register_rest(&exe);
-    // Already running (the installer started it right after swapping the files): fine.
-    let _ = crate::sh::run("schtasks", &["/run", "/tn", "Vimora Service"]);
+    register_rest(&exe)?;
+    if let Err(start_error) = crate::sh::run_ok("schtasks", &["/run", "/tn", "Vimora Service"]) {
+        // During a direct update the old service is the process running this setup. Starting
+        // an already-running task is success, not a reason to roll back the new executable.
+        let (running, _) = crate::sh::script(
+            "$ErrorActionPreference = 'Stop'; \
+             if ((Get-ScheduledTask -TaskName 'Vimora Service').State -eq 'Running') \
+               { exit 0 } else { exit 1 }",
+        )
+        .unwrap_or((false, String::new()));
+        if !running {
+            return Err(start_error).context("no se pudo iniciar Vimora Service");
+        }
+    }
     println!("Vimora Service (SYSTEM) ro'yxatga olindi va ishga tushdi");
     Ok(())
 }
@@ -761,14 +778,14 @@ fn register() -> Result<()> {
 /// The rest of a student install, done here (not by the installer) so that moving Vimora to
 /// another folder (see `layout::migrate`) registers everything again the same way.
 #[cfg(windows)]
-fn register_rest(exe: &str) {
-    let sh = |cmd: &str, args: &[&str]| {
-        if let Err(e) = crate::sh::run_ok(cmd, args) {
-            tracing::warn!(
-                "setup: {cmd} {}: {e:#}",
+fn register_rest(exe: &str) -> Result<()> {
+    let sh = |cmd: &str, args: &[&str]| -> Result<()> {
+        crate::sh::run_ok(cmd, args).map(|_| ()).with_context(|| {
+            format!(
+                "setup: {cmd} {} falló",
                 args.first().copied().unwrap_or("")
-            );
-        }
+            )
+        })
     };
     let quiet = |cmd: &str, args: &[&str]| {
         let _ = crate::sh::run(cmd, args);
@@ -806,7 +823,7 @@ fn register_rest(exe: &str) {
             &quoted,
             "/f",
         ],
-    );
+    )?;
     // Discovery beacons and "Skanerlash" from the teacher.
     quiet(
         "netsh",
@@ -833,12 +850,12 @@ fn register_rest(exe: &str) {
             "localport=47800",
             &program,
         ],
-    );
-    ensure_updater_tasks();
+    )?;
+    register_updater_tasks()?;
     // Files the teacher sends land in Vimora's own folder; the student may open and save them.
     let files = format!("{dir}\\Files");
-    let _ = std::fs::create_dir_all(&files);
-    quiet("icacls", &[&files, "/grant", "*S-1-5-32-545:(OI)(CI)M"]);
+    std::fs::create_dir_all(&files)?;
+    sh("icacls", &[&files, "/grant", "*S-1-5-32-545:(OI)(CI)M"])?;
     // The entry in the program list: hidden, and without "Uninstall" — only the teacher removes
     // Vimora from a student computer.
     const UN: &str = r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Vimora";
@@ -856,14 +873,15 @@ fn register_rest(exe: &str) {
         sh(
             "reg",
             &["add", UN, "/v", name, "/t", "REG_SZ", "/d", value, "/f"],
-        );
+        )?;
     }
     for name in ["NoModify", "NoRepair", "NoRemove", "SystemComponent"] {
         sh(
             "reg",
             &["add", UN, "/v", name, "/t", "REG_DWORD", "/d", "1", "/f"],
-        );
+        )?;
     }
+    Ok(())
 }
 
 #[cfg(not(windows))]

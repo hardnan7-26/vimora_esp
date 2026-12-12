@@ -10,7 +10,7 @@ pub static ROWS: &[Row] = &[
     ("Papka tanlash", "Choose a folder", "Выбрать папку", "Elegir una carpeta"),
     ("Fayl tanlash", "Choose a file", "Выбрать файл", "Elegir un archivo"),
     ("Yuborilgach ochish", "Open after sending", "Открыть после отправки", "Abrir después de enviar"),
-    ("O'quvchilar ishini Hujjatlar → Topshiriq papkasidan oladi va Hujjatlar/Vimora/Topshiriqlar ga kompyuter nomi bilan saqlaydi.", "Takes the students' work from Documents → Topshiriq and saves it to Documents/VIMORA/Topshiriqlar under each computer's name.", "Забирает работы учеников из «Документы → Topshiriq» и сохраняет в Документы/VIMORA/Topshiriqlar под именем компьютера.", "Toma el trabajo de los alumnos de Documents → Topshiriq y lo guarda en Documents/VIMORA/Topshiriqlar con el nombre de cada equipo."),
+    ("O'quvchilar ishini Hujjatlar → Topshiriq papkasidan oladi va Hujjatlar/Vimora/Topshiriqlar ga kompyuter nomi bilan saqlaydi.", "Takes the students' work from Documents → Topshiriq and saves it to Documents/VIMORA/Topshiriqlar under each computer's name.", "Забирает работы учеников из «Документы → Topshiriq» и сохраняет в Документы/VIMORA/Topshiriqlar под именем компьютера.", "Toma el trabajo de los alumnos de Documentos → Topshiriq y lo guarda en Documentos/VIMORA/Topshiriqlar con el nombre de cada equipo."),
     ("Avto-saqlash", "Autosave", "Автосохранение", "Guardado automático"),
     ("O'zgarishlar darhol saqlanadi. O'chirsangiz, \"Saqlash\" tugmasini bosing.", "Changes are saved at once. If you turn it off, press \"Save\".", "Изменения сохраняются сразу. Если выключить, нажимайте «Сохранить».", "Los cambios se guardan al instante. Si lo desactiva, pulse \"Guardar\"."),
     ("Google, Yandex, Bing, DuckDuckGo va YouTube'da nomaqbul natijalar yashiriladi. O'quvchi o'chira olmaydi.", "Unsuitable results are hidden in Google, Yandex, Bing, DuckDuckGo and YouTube. The student cannot turn it off.", "Неподходящие результаты скрываются в Google, Yandex, Bing, DuckDuckGo и YouTube. Ученик не может это отключить.", "Los resultados no apropiados se ocultan en Google, Yandex, Bing, DuckDuckGo y YouTube. El alumno no puede desactivarlo."),
@@ -186,7 +186,7 @@ pub static ROWS: &[Row] = &[
     ("Bu yerda kompyuterdagi o'zgarishlar ko'rinadi (Ubuntu). Windows'da yo'lni o'zingiz yozing.", "Changes on the computer show up here (Ubuntu). On Windows, type the path yourself.", "Здесь видны изменения на компьютере (Ubuntu). В Windows введите путь сами.", "Aquí se muestran los cambios del equipo (Ubuntu). En Windows, escriba la ruta manualmente."),
     ("Doim saqlanadigan fayl va papkalar", "Files and folders always kept", "Всегда сохраняемые файлы и папки", "Archivos y carpetas que siempre se conservan"),
     ("Fayl yoki papkani ro'yxatga qo'shing va \"Saqlash\" ni bosing: hozir saqlanadi (commit) va keyingi qayta yuklashlarda ham doim saqlanib qoladi. Papka ichidagi hamma fayllar bilan.", "Add a file or folder to the list and press \"Save\": it is kept now (commit) and after every restart. A folder is kept with everything in it.", "Добавьте файл или папку в список и нажмите «Сохранить»: сохраняется сейчас (commit) и после каждой перезагрузки. Папка — со всем содержимым.", "Añada un archivo o una carpeta a la lista y pulse \"Guardar\": se conserva ahora (commit) y después de cada reinicio. La carpeta se conserva con todo su contenido."),
-    ("Masalan: D:\\Darslar yoki C:\\Users\\Public\\Desktop\\dars.pptx", "For example: D:\\Darslar or C:\\Users\\Public\\Desktop\\lesson.pptx", "Например: D:\\Darslar или C:\\Users\\Public\\Desktop\\urok.pptx", "Por ejemplo: D:\\Darslar o C:\\Users\\Public\\Desktop\\dars.pptx"),
+    ("Masalan: D:\\Darslar yoki C:\\Users\\Public\\Desktop\\dars.pptx", "For example: D:\\Darslar or C:\\Users\\Public\\Desktop\\lesson.pptx", "Например: D:\\Darslar или C:\\Users\\Public\\Desktop\\urok.pptx", "Por ejemplo: D:\\Clases o C:\\Users\\Public\\Desktop\\clase.pptx"),
     ("O'zgargan fayllar", "Changed files", "Изменённые файлы", "Archivos modificados"),
     ("Ro'yxatga qo'shish", "Add to the list", "Добавить в список", "Añadir a la lista"),
     ("Ro'yxat kompyuterlarga yuboriladi: hozir commit qilinadi va doim saqlanadi", "The list goes to the computers: committed now and always kept", "Список отправляется на компьютеры: сохраняется сейчас и всегда", "La lista se envía a los equipos: se confirma ahora y se conserva siempre"),
@@ -751,7 +751,7 @@ pub static ROWS: &[Row] = &[
     ("Dastur", "Program", "Программа", "Programa"),
     ("notepad.exe · C:\\Program Files\\…\\app.exe · firefox", "notepad.exe · C:\\Program Files\\…\\app.exe · firefox", "notepad.exe · C:\\Program Files\\…\\app.exe · firefox", "notepad.exe · C:\\Program Files\\…\\app.exe · firefox"),
     ("Argumentlar (ixtiyoriy)", "Arguments (optional)", "Аргументы (необязательно)", "Argumentos (opcional)"),
-    ("Fayl yo'li: C:\\Users\\…\\dars.pdf yoki /home/…/dars.pdf", "File path: C:\\Users\\…\\lesson.pdf or /home/…/lesson.pdf", "Путь к файлу: C:\\Users\\…\\urok.pdf или /home/…/urok.pdf", "Ruta del archivo: C:\\Users\\…\\dars.pdf o /home/…/dars.pdf"),
+    ("Fayl yo'li: C:\\Users\\…\\dars.pdf yoki /home/…/dars.pdf", "File path: C:\\Users\\…\\lesson.pdf or /home/…/lesson.pdf", "Путь к файлу: C:\\Users\\…\\urok.pdf или /home/…/urok.pdf", "Ruta del archivo: C:\\Users\\…\\clase.pdf o /home/…/clase.pdf"),
     ("O'quvchi kompyuterida Ish stolidagi Files papkasiga saqlanadi.", "Saved to the Files folder on the Desktop of the student's computer.", "Сохраняется в папку Files на рабочем столе ученика.", "Se guarda en la carpeta Files del escritorio del equipo del alumno."),
     ("Jarayon nomlari, har biri yangi qatorda yoki vergul bilan. Ro'yxatdagi dasturlar ochilishi bilan yopiladi.", "Process names, one per line or separated by commas. Listed programs are closed as soon as they start.", "Имена процессов — по одному в строке или через запятую. Программы из списка закрываются сразу после запуска.", "Nombres de procesos, uno por línea o separados por comas. Los programas de la lista se cierran en cuanto se abren."),
     ("chrome\nsteam.exe\ndiscord", "chrome\nsteam.exe\ndiscord", "chrome\nsteam.exe\ndiscord", "chrome\nsteam.exe\ndiscord"),
@@ -766,7 +766,7 @@ pub static ROWS: &[Row] = &[
     ("Dasturlar", "Applications", "Программы", "Aplicaciones"),
     ("Doim saqlanadigan papkalar", "Always-kept folders", "Всегда сохраняемые папки", "Carpetas que siempre se conservan"),
     ("Bu papkalardagi fayllar qayta yuklanganda o'chmaydi. Har bir papka — yangi qatorda.", "Files in these folders survive a restart. One folder per line.", "Файлы в этих папках не удаляются при перезагрузке. Каждая папка — с новой строки.", "Los archivos de estas carpetas no se borran al reiniciar. Una carpeta por línea."),
-    ("D:\\Darslar\n/home/student/Hujjatlar", "D:\\Lessons\n/home/student/Documents", "D:\\Uroki\n/home/student/Документы", "D:\\Darslar\n/home/student/Hujjatlar"),
+    ("D:\\Darslar\n/home/student/Hujjatlar", "D:\\Lessons\n/home/student/Documents", "D:\\Uroki\n/home/student/Документы", "D:\\Clases\n/home/student/Documentos"),
     ("Qayta yuklangandan keyin kuchga kiradi.", "Takes effect after a restart.", "Вступает в силу после перезагрузки.", "Entra en vigor tras reiniciar."),
     ("Kompyuterlar", "Computers", "Компьютеры", "Equipos"),
     ("papka yo'q", "no folders", "нет папок", "sin carpetas"),
@@ -1121,6 +1121,62 @@ mod tests {
         for (uz, _, _, es) in ROWS {
             assert!(!es.trim().is_empty(), "missing Spanish: {uz}");
         }
+    }
+
+    /// Example paths are prose too: Uzbek folder and file names must not leak into Spanish.
+    /// Physical product folders such as Topshiriq, Topshiriqlar and Files are deliberately absent.
+    #[test]
+    fn spanish_examples_have_no_uzbek_markers() {
+        const MARKERS: &[&str] = &[
+            "D:\\Darslar",
+            "dars.pptx",
+            "dars.pdf",
+            "/home/student/Hujjatlar",
+            "Documents → Topshiriq",
+            "Documents/VIMORA",
+        ];
+        for (uz, _, _, es) in ROWS {
+            for marker in MARKERS {
+                assert!(!es.contains(marker), "Uzbek example marker {marker:?}: {uz}");
+            }
+        }
+    }
+
+    /// Identical technical names are fine, but an identical natural word may be a missed row.
+    fn suspicious_identical_word(uz: &str, es: &str) -> bool {
+        const TECHNICAL: &[&str] = &[
+            "Antivirus",
+            "Chat",
+            "Commit",
+            "Internet",
+            "Logo",
+            "Mono",
+            "Shadow",
+            "Terminal",
+            "Video",
+        ];
+        uz == es
+            && uz.chars().count() > 1
+            && uz.chars().all(char::is_alphabetic)
+            && uz.chars().any(char::is_lowercase)
+            && !TECHNICAL.contains(&uz)
+    }
+
+    #[test]
+    fn spanish_has_no_suspicious_identical_natural_words() {
+        for (uz, _, _, es) in ROWS {
+            assert!(
+                !suspicious_identical_word(uz, es),
+                "possibly untranslated Spanish word: {uz}"
+            );
+        }
+        assert!(suspicious_identical_word("Dars", "Dars"));
+        assert!(!suspicious_identical_word("Terminal", "Terminal"));
+        assert!(!suspicious_identical_word("VIMORA", "VIMORA"));
+        assert!(!suspicious_identical_word(
+            "youtube.com\ntiktok.com",
+            "youtube.com\ntiktok.com"
+        ));
     }
 
     /// Every `tr("…")` / `tf!("…")` in the teacher's source has a row.

@@ -282,14 +282,15 @@ impl Engine {
         let exe = std::env::current_exe()?;
         let dir = exe.parent().context("dastur papkasi yo'q")?.to_path_buf();
         let new = dir.join("vimora-student.new");
+        let expected = std::fs::metadata(file)?.len();
         std::fs::copy(file, &new).context("yangi fayl nusxalanmadi")?;
-        // A program file is megabytes: anything small is not one.
-        if std::fs::metadata(&new).map_or(0, |m| m.len()) < 1_000_000 {
+        // A partial or HTML download must never replace a working executable.
+        let staged = std::fs::metadata(&new).map_or(0, |m| m.len());
+        if staged < 1_000_000 || staged != expected {
             let _ = std::fs::remove_file(&new);
-            bail!("yuklangan fayl noto'g'ri");
+            bail!("yuklangan fayl to'liq emas: {staged} / {expected} bayt");
         }
         if self.shield.protected_now() {
-            // Under the freeze the new file would be thrown away at the next restart.
             self.shield
                 .queue_commit(vec![dir.to_string_lossy().into_owned()]);
         }
@@ -302,11 +303,11 @@ impl Engine {
             version: version.to_string(),
             at: now_secs(),
             tries,
-            reported: true,
+            reported: false,
         }
         .save();
-        let _ = std::fs::remove_file(update_dir().join("install-result.txt"));
-        // Files left by earlier swaps (the ones still in use stay).
+        let result_path = update_dir().join("install-result.txt");
+        let _ = std::fs::remove_file(&result_path);
         if let Ok(rd) = std::fs::read_dir(&dir) {
             for e in rd.flatten() {
                 let n = e.file_name().to_string_lossy().to_lowercase();
@@ -315,34 +316,73 @@ impl Engine {
                 }
             }
         }
-        let ticks = now_secs();
-        let old = dir.join(format!("vimora-student.old-{ticks}.exe"));
+        let old = dir.join(format!("vimora-student.old-{}.exe", now_secs()));
         std::fs::rename(&exe, &old).context("eski faylni chetga surib bo'lmadi")?;
         if let Err(e) = std::fs::rename(&new, &exe) {
-            let _ = std::fs::rename(&old, &exe);
-            bail!("yangi faylni joyiga qo'yib bo'lmadi: {e}");
-        }
-        // The registrations (service, start-up, firewall …), as the installer would make them.
-        match sh::quiet(std::process::Command::new(&exe).arg("setup")).spawn() {
-            Ok(mut child) => {
-                let t0 = std::time::Instant::now();
-                loop {
-                    match child.try_wait() {
-                        Ok(Some(_)) => break,
-                        Ok(None) if t0.elapsed() < Duration::from_secs(90) => {
-                            std::thread::sleep(Duration::from_millis(500));
-                        }
-                        _ => {
-                            let _ = child.kill();
-                            break;
-                        }
-                    }
+            // The old file must come back: a silent failure here leaves the PC with no
+            // program at all. Retry once (an AV may hold the fresh rename for a moment)
+            // and say exactly what happened.
+            let mut restore = Vec::new();
+            if std::fs::rename(&old, &exe).is_err() {
+                std::thread::sleep(Duration::from_millis(800));
+                if let Err(retry) = std::fs::rename(&old, &exe) {
+                    restore.push(format!(
+                        "QAYTARISH XATOSI: eski fayl {old:?} joyiga qaytmadi: {retry}"
+                    ));
                 }
             }
-            Err(e) => tracing::warn!("setup after the swap: {e}"),
+            let _ = std::fs::write(&result_path, "22");
+            self.inner.lock().unwrap().busy = None;
+            if restore.is_empty() {
+                bail!("yangi faylni joyiga qo'yib bo'lmadi: {e}; eski versiya qaytarildi");
+            }
+            bail!("yangi faylni joyiga qo'yib bo'lmadi: {e}; {}", restore.join("; "));
         }
-        let _ = std::fs::write(update_dir().join("install-result.txt"), "0");
-        // Step aside: the watchdog starts the service again, now from the new file.
+
+        // setup is part of the update transaction. A crash, timeout or non-zero status rolls
+        // the executable back instead of recording a false success and leaving no service.
+        let setup_result = (|| -> Result<()> {
+            let mut child = sh::quiet(std::process::Command::new(&exe).arg("setup"))
+                .spawn()
+                .context("setup ishga tushmadi")?;
+            let started = Instant::now();
+            loop {
+                match child.try_wait().context("setup holatini o'qib bo'lmadi")? {
+                    Some(status) if status.success() => return Ok(()),
+                    Some(status) => bail!("setup xato kodi {}", status.code().unwrap_or(-1)),
+                    None if started.elapsed() >= Duration::from_secs(90) => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        bail!("setup 90 soniyada tugamadi");
+                    }
+                    None => std::thread::sleep(Duration::from_millis(500)),
+                }
+            }
+        })();
+        if let Err(setup_error) = setup_result {
+            let failed = dir.join("vimora-student.failed.exe");
+            let _ = std::fs::remove_file(&failed);
+            let mut rollback = Vec::new();
+            if let Err(e) = std::fs::rename(&exe, &failed) {
+                rollback.push(format!("xato faylni chetga surish: {e}"));
+            }
+            if let Err(e) = std::fs::rename(&old, &exe) {
+                rollback.push(format!("eski faylni qaytarish: {e}"));
+            } else {
+                let _ = std::fs::remove_file(&failed);
+            }
+            let _ = std::fs::write(&result_path, "23");
+            self.inner.lock().unwrap().busy = None;
+            let detail = if rollback.is_empty() {
+                "eski versiya qaytarildi".to_string()
+            } else {
+                format!("QAYTARISH XATOSI: {}", rollback.join("; "))
+            };
+            bail!("setup muvaffaqiyatsiz: {setup_error:#}; {detail}");
+        }
+        if let Err(e) = std::fs::write(&result_path, "0") {
+            tracing::warn!("install-result.txt yozilmadi: {e}");
+        }
         std::thread::spawn(|| {
             std::thread::sleep(Duration::from_secs(2));
             tracing::info!("new program file in place: restarting the service");

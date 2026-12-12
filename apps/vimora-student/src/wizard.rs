@@ -5,17 +5,87 @@
 //! choices and shows the progress. Nothing else is asked: the program starts by itself.
 //!
 //! Exit code: 0 installed, 1 closed by the user, 2 no window could be opened (the installer then
-//! shows its own pages). A window is tried with OpenGL first, then Direct3D / Vulkan, each in a
-//! process of its own (a failed graphics start can't be retried inside one process).
+//! shows its own pages). Real installer failures are propagated (or mapped to 20 when the child
+//! uses one of the reserved codes), never confused with a cancelled setup. A window is tried with
+//! OpenGL first, then Direct3D / Vulkan, each in a process of its own (a failed graphics start
+//! can't be retried inside one process).
 
 use crate::smallwin;
 use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Rect, Sense, Stroke};
-use std::process::{Child, Command};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitStatus};
 use vimora_ui::{icons, Kind};
 
 const SIZE: [f32; 2] = [640.0, 380.0];
 /// Exit code of a window process whose graphics could not start.
 const NO_WINDOW: i32 = 3;
+/// The installer could not even be started.
+const SPAWN_FAILED: i32 = 20;
+/// Its exit status could not be read.
+const WAIT_FAILED: i32 = 21;
+/// It returned a reserved/unknown failure code.
+const INSTALL_FAILED: i32 = 22;
+
+fn failure_code(status: ExitStatus) -> i32 {
+    match status.code() {
+        Some(code) if code > NO_WINDOW => code,
+        _ => INSTALL_FAILED,
+    }
+}
+
+fn lang_from_primary(primary: u16) -> Lang {
+    match primary {
+        0x43 => Lang::Uz,
+        0x19 => Lang::Ru,
+        0x0a => Lang::Es,
+        _ => Lang::En,
+    }
+}
+
+#[cfg(windows)]
+fn default_lang() -> Lang {
+    // LANGID: the low ten bits are the primary language. This follows the Windows display
+    // language, so a Spanish Windows opens directly in Spanish without removing the other flags.
+    let id = unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() };
+    lang_from_primary(id & 0x03ff)
+}
+
+#[cfg(not(windows))]
+fn default_lang() -> Lang {
+    lang_from_primary(0x09)
+}
+
+fn updates_dir() -> Option<PathBuf> {
+    Some(
+        Path::new(&std::env::var_os("ProgramData")?)
+            .join("Vimora")
+            .join("updates"),
+    )
+}
+
+fn open_install_log() {
+    let Some(dir) = updates_dir() else {
+        return;
+    };
+    let log = dir.join("install-trace.log");
+    #[cfg(windows)]
+    let mut command = {
+        let mut c = Command::new("explorer");
+        if log.is_file() {
+            c.arg("/select,").arg(&log);
+        } else {
+            c.arg(&dir);
+        }
+        c
+    };
+    #[cfg(not(windows))]
+    let mut command = {
+        let mut c = Command::new("xdg-open");
+        c.arg(if log.is_file() { log } else { dir });
+        c
+    };
+    let _ = command.spawn();
+}
 
 pub fn run(installer: String) -> anyhow::Result<()> {
     // The window process itself.
@@ -69,7 +139,7 @@ fn t(l: Lang, key: &str) -> &'static str {
         ("who", Lang::Uz) => "Qaysi dastur o'rnatilsin?",
         ("who", Lang::Ru) => "Какую программу установить?",
         ("who", Lang::En) => "Which program?",
-        ("who", Lang::Es) => "¿Qué programa instalar?",
+        ("who", Lang::Es) => "¿Qué programa desea instalar?",
         ("teacher", Lang::Uz) => "O'qituvchi",
         ("teacher", Lang::Ru) => "Учитель",
         ("teacher", Lang::En) => "Teacher",
@@ -126,6 +196,14 @@ fn t(l: Lang, key: &str) -> &'static str {
         ("failed", Lang::Ru) => "Не удалось установить",
         ("failed", Lang::En) => "Could not install",
         ("failed", Lang::Es) => "No se pudo instalar",
+        ("open_log", Lang::Uz) => "Jurnalni ochish",
+        ("open_log", Lang::Ru) => "Открыть журнал",
+        ("open_log", Lang::En) => "Open log",
+        ("open_log", Lang::Es) => "Abrir registro",
+        ("error_code", Lang::Uz) => "Xato kodi",
+        ("error_code", Lang::Ru) => "Код ошибки",
+        ("error_code", Lang::En) => "Error code",
+        ("error_code", Lang::Es) => "Código de error",
         ("retry", Lang::Uz) => "Qayta urinish",
         ("retry", Lang::Ru) => "Повторить",
         ("retry", Lang::En) => "Try again",
@@ -138,14 +216,26 @@ fn t(l: Lang, key: &str) -> &'static str {
         ("install", Lang::Ru) => "Установить",
         ("install", Lang::En) => "Install",
         ("install", Lang::Es) => "Instalar",
-        ("clean", Lang::Uz) => "Toza o'rnatish (eskisini o'chirib)",
-        ("clean", Lang::Ru) => "Чистая установка (удалить старую)",
-        ("clean", Lang::En) => "Clean install (remove the old one)",
-        ("clean", Lang::Es) => "Reinstalación limpia (eliminar la anterior)",
-        ("clean_d", Lang::Uz) => "Avvalgi dastur o'chiriladi, bog'lanish saqlanadi.",
-        ("clean_d", Lang::Ru) => "Старая программа будет удалена, привязка сохранится.",
-        ("clean_d", Lang::En) => "The previous program is removed first; the pairing is kept.",
-        ("clean_d", Lang::Es) => "Se elimina la versión anterior; se conserva la vinculación.",
+        ("clean", Lang::Uz) => "Barcha ma'lumotlarni o'chirib, qayta o'rnatish",
+        ("clean", Lang::Ru) => "Удалить все данные и переустановить",
+        ("clean", Lang::En) => "Erase all data and reinstall",
+        ("clean", Lang::Es) => "Borrar todos los datos y reinstalar",
+        ("clean_d", Lang::Uz) => "Oddiy yangilash sozlamalarni saqlaydi. Bu parametr bog'lanish va foydalanuvchi sozlamalarini ham o'chiradi.",
+        ("clean_d", Lang::Ru) => "Обычное обновление сохраняет настройки. Этот режим также удаляет привязку и настройки пользователей.",
+        ("clean_d", Lang::En) => "A normal update keeps settings. This also erases pairing and per-user settings.",
+        ("clean_d", Lang::Es) => "La actualización normal conserva la configuración. Esta opción también borra la vinculación y los datos de los usuarios.",
+        ("clean_title", Lang::Uz) => "Barcha ma'lumotlar o'chirilsinmi?",
+        ("clean_title", Lang::Ru) => "Удалить все данные?",
+        ("clean_title", Lang::En) => "Erase all data?",
+        ("clean_title", Lang::Es) => "¿Borrar todos los datos?",
+        ("clean_confirm", Lang::Uz) => "Bu amal bog'lanish va barcha foydalanuvchi sozlamalarini o'chiradi. Oddiy yangilash uchun orqaga qayting.",
+        ("clean_confirm", Lang::Ru) => "Будут удалены привязка и все настройки пользователей. Для обычного обновления вернитесь назад.",
+        ("clean_confirm", Lang::En) => "This erases pairing and every user's settings. Go back for a normal update that keeps them.",
+        ("clean_confirm", Lang::Es) => "Se borrarán la vinculación y la configuración de todos los usuarios. Vuelva atrás si solo desea actualizar y conservar los datos.",
+        ("delete_install", Lang::Uz) => "O'chirib o'rnatish",
+        ("delete_install", Lang::Ru) => "Удалить и установить",
+        ("delete_install", Lang::En) => "Erase and install",
+        ("delete_install", Lang::Es) => "Borrar e instalar",
         ("s_lang", Lang::Uz) => "Til",
         ("s_lang", Lang::Ru) => "Язык",
         ("s_lang", Lang::En) => "Language",
@@ -165,9 +255,14 @@ fn t(l: Lang, key: &str) -> &'static str {
 enum Step {
     Language,
     Role,
+    ConfirmClean(bool),
     Installing(Child, bool),
     Done,
-    Failed(bool),
+    Failed {
+        teacher: bool,
+        code: i32,
+        detail: String,
+    },
 }
 
 struct Wizard {
@@ -175,10 +270,10 @@ struct Wizard {
     lang: Lang,
     /// Chosen program: Some(true) teacher, Some(false) student.
     role: Option<bool>,
-    /// Remove the previous Vimora before installing (keeps the pairing). On by default when an
-    /// old installation is found: a stuck old copy (a running program, a watchdog) is what
-    /// usually makes an in-place update fail.
+    /// Destructive reinstall, including pairing and per-user settings. Never selected merely
+    /// because an older installation exists: a normal update repairs files and registrations.
     clean: bool,
+    old_install: bool,
     step: Step,
     exit: i32,
 }
@@ -212,9 +307,10 @@ fn window(installer: String) -> anyhow::Result<i32> {
             smallwin::style(&cc.egui_ctx);
             let mut w = Wizard {
                 installer,
-                lang: Lang::Uz,
+                lang: default_lang(),
                 role: Some(false),
-                clean: has_old_install(),
+                clean: false,
+                old_install: has_old_install(),
                 step: Step::Language,
                 exit: 1,
             };
@@ -245,37 +341,42 @@ impl eframe::App for Exit {
     }
 }
 
+fn installer_args(lang: Lang, teacher: bool, clean: bool) -> Vec<String> {
+    let role = if teacher { "teacher" } else { "student" };
+    let comp = if teacher { "teacher" } else { "agent" };
+    let mut args = vec![
+        "/VERYSILENT".into(),
+        "/SUPPRESSMSGBOXES".into(),
+        "/NORESTART".into(),
+        format!("/TYPE={role}"),
+        format!("/COMPONENTS={comp}"),
+        format!("/LANG={}", lang.code()),
+    ];
+    if clean {
+        // Destructive and confirmed separately; never implied by the presence of an old copy.
+        args.push("/CLEAN".into());
+    }
+    args.push("/LAUNCH".into());
+    args
+}
+
 impl Wizard {
     fn start(&mut self, teacher: bool) {
         // The last install's step file must not pass for this one.
-        if let Some(dir) = std::env::var_os("ProgramData") {
-            let _ = std::fs::remove_file(
-                std::path::Path::new(&dir)
-                    .join("Vimora")
-                    .join("updates")
-                    .join("install-step.txt"),
-            );
+        if let Some(dir) = updates_dir() {
+            let _ = std::fs::remove_file(dir.join("install-step.txt"));
         }
-        let role = if teacher { "teacher" } else { "student" };
-        let comp = if teacher { "teacher" } else { "agent" };
-        let mut args: Vec<String> = vec![
-            "/VERYSILENT".into(),
-            "/SUPPRESSMSGBOXES".into(),
-            "/NORESTART".into(),
-            format!("/TYPE={role}"),
-            format!("/COMPONENTS={comp}"),
-            format!("/LANG={}", self.lang.code()),
-        ];
-        if self.clean {
-            // Remove the old program first, then install: the only way past an old copy that
-            // keeps restarting itself.
-            args.push("/CLEAN".into());
-        }
-        args.push("/LAUNCH".into());
-        let child = Command::new(&self.installer).args(&args).spawn();
-        self.step = match child {
-            Ok(c) => Step::Installing(c, teacher),
-            Err(_) => Step::Failed(teacher),
+        let args = installer_args(self.lang, teacher, self.clean);
+        self.step = match Command::new(&self.installer).args(&args).spawn() {
+            Ok(child) => Step::Installing(child, teacher),
+            Err(error) => {
+                self.exit = SPAWN_FAILED;
+                Step::Failed {
+                    teacher,
+                    code: SPAWN_FAILED,
+                    detail: error.to_string(),
+                }
+            }
         };
     }
 
@@ -293,7 +394,23 @@ impl Wizard {
                     self.exit = 0;
                     self.step = Step::Done;
                 }
-                Ok(Some(_)) | Err(_) => self.step = Step::Failed(teacher),
+                Ok(Some(status)) => {
+                    let code = failure_code(status);
+                    self.exit = code;
+                    self.step = Step::Failed {
+                        teacher,
+                        code,
+                        detail: status.to_string(),
+                    };
+                }
+                Err(error) => {
+                    self.exit = WAIT_FAILED;
+                    self.step = Step::Failed {
+                        teacher,
+                        code: WAIT_FAILED,
+                        detail: error.to_string(),
+                    };
+                }
                 Ok(None) => ctx.request_repaint_after(std::time::Duration::from_millis(200)),
             }
         }
@@ -301,7 +418,7 @@ impl Wizard {
         let l = self.lang;
         let step_no = match self.step {
             Step::Language => 0,
-            Step::Role => 1,
+            Step::Role | Step::ConfirmClean(_) => 1,
             _ => 2,
         };
 
@@ -405,10 +522,39 @@ impl Wizard {
                                 .clicked()
                                 {
                                     if let Some(teacher) = role {
-                                        self.start(teacher);
+                                        if self.clean {
+                                            self.step = Step::ConfirmClean(teacher);
+                                        } else {
+                                            self.start(teacher);
+                                        }
                                     }
                                 }
                             });
+                        });
+                    }
+                    Step::ConfirmClean(teacher) => {
+                        let teacher = *teacher;
+                        if vimora_ui::button(
+                            ui,
+                            Some(icons::CHEVRON_LEFT),
+                            t(l, "back"),
+                            Kind::Outline,
+                        )
+                        .clicked()
+                        {
+                            self.step = Step::Role;
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if vimora_ui::button(
+                                ui,
+                                Some(icons::TRASH_2),
+                                t(l, "delete_install"),
+                                Kind::Danger,
+                            )
+                            .clicked()
+                            {
+                                self.start(teacher);
+                            }
                         });
                     }
                     Step::Installing(..) => {}
@@ -426,8 +572,18 @@ impl Wizard {
                             }
                         });
                     }
-                    Step::Failed(teacher) => {
+                    Step::Failed { teacher, .. } => {
                         let teacher = *teacher;
+                        if vimora_ui::button(
+                            ui,
+                            Some(icons::FILE_TEXT),
+                            t(l, "open_log"),
+                            Kind::Outline,
+                        )
+                        .clicked()
+                        {
+                            open_install_log();
+                        }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if vimora_ui::button(
                                 ui,
@@ -493,23 +649,32 @@ impl Wizard {
                             }
                         }
                     });
-                    ui.add_space(10.0);
-                    let mut clean = self.clean;
-                    if ui
-                        .checkbox(
-                            &mut clean,
-                            egui::RichText::new(t(l, "clean"))
-                                .size(12.5)
-                                .color(p.strong),
-                        )
-                        .changed()
-                    {
-                        self.clean = clean;
+                    if self.old_install {
+                        ui.add_space(10.0);
+                        let mut clean = self.clean;
+                        if ui
+                            .checkbox(
+                                &mut clean,
+                                egui::RichText::new(t(l, "clean"))
+                                    .size(12.5)
+                                    .color(p.strong),
+                            )
+                            .changed()
+                        {
+                            self.clean = clean;
+                        }
+                        ui.label(
+                            egui::RichText::new(t(l, "clean_d"))
+                                .size(11.0)
+                                .color(p.muted),
+                        );
                     }
-                    ui.label(
-                        egui::RichText::new(t(l, "clean_d"))
-                            .size(11.0)
-                            .color(p.muted),
+                }
+                Step::ConfirmClean(_) => {
+                    heading(ui, &p, t(l, "clean_title"));
+                    ui.colored_label(
+                        p.danger,
+                        egui::RichText::new(t(l, "clean_confirm")).size(13.0),
                     );
                 }
                 Step::Installing(..) => {
@@ -525,22 +690,17 @@ impl Wizard {
                         );
                     });
                     ui.add_space(22.0);
-                    // Where the installer is (it writes its step into a small file): always a
-                    // bar that moves, never a frozen window.
-                    let (pct, key) = match install_step().as_deref() {
-                        Some("files") => (0.35, "step_files"),
-                        Some("restart") | Some("setup") => (0.7, "step_setup"),
-                        Some("done") => (0.95, "step_done"),
-                        _ => (0.12, "step_start"),
+                    // The installer reports phases, not reliable byte percentages. An honest
+                    // spinner avoids inventing progress while a privileged operation is waiting.
+                    let key = match install_step().as_deref() {
+                        Some("files") => "step_files",
+                        Some("restart") | Some("setup") => "step_setup",
+                        Some("done") => "step_done",
+                        _ => "step_start",
                     };
                     let (row, _) =
                         ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
-                    // Creeps on between steps so the bar never stands still.
-                    let t_s = ctx.input(|i| i.time) as f32;
-                    let creep = (t_s * 0.02).fract() * 0.1;
-                    let shown = (pct + creep).min(0.97) * 100.0;
-                    let _ = key;
-                    vimora_ui::progress(ui, row, vimora_ui::Progress::Percent(shown));
+                    vimora_ui::progress(ui, row, vimora_ui::Progress::Waiting(""));
                     ui.add_space(6.0);
                     ui.label(egui::RichText::new(t(l, key)).size(12.5).color(p.muted));
                     ctx.request_repaint_after(std::time::Duration::from_millis(100));
@@ -564,8 +724,8 @@ impl Wizard {
                         );
                     });
                 }
-                Step::Failed(_) => {
-                    ui.add_space(56.0);
+                Step::Failed { code, detail, .. } => {
+                    ui.add_space(36.0);
                     ui.vertical_centered(|ui| {
                         ui.label(vimora_ui::icon(icons::TRIANGLE_ALERT, 38.0, p.danger));
                         ui.add_space(10.0);
@@ -574,6 +734,16 @@ impl Wizard {
                                 .family(vimora_ui::bold())
                                 .size(16.0)
                                 .color(p.strong),
+                        );
+                        ui.add_space(6.0);
+                        ui.label(
+                            egui::RichText::new(format!("{}: {code}", t(l, "error_code")))
+                                .size(12.5)
+                                .color(p.text),
+                        );
+                        ui.add_space(4.0);
+                        ui.label(
+                            egui::RichText::new(detail).size(11.0).color(p.muted),
                         );
                     });
                 }
@@ -803,7 +973,7 @@ mod tests {
     use super::*;
 
     /// Every key the window asks for.
-    const KEYS: [&str; 22] = [
+    const KEYS: [&str; 29] = [
         "lang",
         "who",
         "teacher",
@@ -820,9 +990,16 @@ mod tests {
         "done_d",
         "close",
         "failed",
+        "open_log",
+        "error_code",
         "retry",
         "next",
         "install",
+        "clean",
+        "clean_d",
+        "clean_title",
+        "clean_confirm",
+        "delete_install",
         "s_lang",
         "s_role",
         "s_install",
@@ -847,7 +1024,7 @@ mod tests {
 
     #[test]
     fn spanish_texts() {
-        assert_eq!(t(Lang::Es, "who"), "¿Qué programa instalar?");
+        assert_eq!(t(Lang::Es, "who"), "¿Qué programa desea instalar?");
         assert_eq!(t(Lang::Es, "teacher"), "Profesor");
         assert_eq!(t(Lang::Es, "student"), "Alumno");
         assert_eq!(t(Lang::Es, "student_d"), "Un equipo del aula");
@@ -857,5 +1034,25 @@ mod tests {
         assert_eq!(t(Lang::Es, "s_role"), "Programa");
         assert_eq!(t(Lang::Es, "s_install"), "Instalación");
         assert_eq!(t(Lang::Es, "failed"), "No se pudo instalar");
+        assert!(t(Lang::Es, "clean_d").contains("borra la vinculación"));
+    }
+
+    #[test]
+    fn normal_update_never_adds_clean() {
+        let args = installer_args(Lang::Es, false, false);
+        assert!(!args.iter().any(|a| a == "/CLEAN"));
+        assert!(args.iter().any(|a| a == "/TYPE=student"));
+        assert!(args.iter().any(|a| a == "/COMPONENTS=agent"));
+        assert!(args.iter().any(|a| a == "/LANG=es"));
+        let destructive = installer_args(Lang::Es, false, true);
+        assert!(destructive.iter().any(|a| a == "/CLEAN"));
+    }
+
+    #[test]
+    fn windows_primary_language_selects_spanish() {
+        assert_eq!(matches!(lang_from_primary(0x0a), Lang::Es), true);
+        assert_eq!(matches!(lang_from_primary(0x43), Lang::Uz), true);
+        assert_eq!(matches!(lang_from_primary(0x19), Lang::Ru), true);
+        assert_eq!(matches!(lang_from_primary(0x09), Lang::En), true);
     }
 }
