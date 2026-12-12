@@ -317,7 +317,13 @@ impl Engine {
             }
         }
         let old = dir.join(format!("vimora-student.old-{}.exe", now_secs()));
-        std::fs::rename(&exe, &old).context("eski faylni chetga surib bo'lmadi")?;
+        if let Err(e) = std::fs::rename(&exe, &old) {
+            // Nothing was replaced: report it so the teacher sees the failure instead of a
+            // silent "update never happens".
+            let _ = std::fs::write(&result_path, "22");
+            self.inner.lock().unwrap().busy = None;
+            bail!("eski faylni chetga surib bo'lmadi: {e}");
+        }
         if let Err(e) = std::fs::rename(&new, &exe) {
             // The old file must come back: a silent failure here leaves the PC with no
             // program at all. Retry once (an AV may hold the fresh rename for a moment)
@@ -336,30 +342,15 @@ impl Engine {
             if restore.is_empty() {
                 bail!("yangi faylni joyiga qo'yib bo'lmadi: {e}; eski versiya qaytarildi");
             }
-            bail!("yangi faylni joyiga qo'yib bo'lmadi: {e}; {}", restore.join("; "));
+            bail!(
+                "yangi faylni joyiga qo'yib bo'lmadi: {e}; {}",
+                restore.join("; ")
+            );
         }
 
         // setup is part of the update transaction. A crash, timeout or non-zero status rolls
         // the executable back instead of recording a false success and leaving no service.
-        let setup_result = (|| -> Result<()> {
-            let mut child = sh::quiet(std::process::Command::new(&exe).arg("setup"))
-                .spawn()
-                .context("setup ishga tushmadi")?;
-            let started = Instant::now();
-            loop {
-                match child.try_wait().context("setup holatini o'qib bo'lmadi")? {
-                    Some(status) if status.success() => return Ok(()),
-                    Some(status) => bail!("setup xato kodi {}", status.code().unwrap_or(-1)),
-                    None if started.elapsed() >= Duration::from_secs(90) => {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        bail!("setup 90 soniyada tugamadi");
-                    }
-                    None => std::thread::sleep(Duration::from_millis(500)),
-                }
-            }
-        })();
-        if let Err(setup_error) = setup_result {
+        if let Err(setup_error) = run_setup_transaction(&exe) {
             let failed = dir.join("vimora-student.failed.exe");
             let _ = std::fs::remove_file(&failed);
             let mut rollback = Vec::new();
@@ -370,6 +361,12 @@ impl Engine {
                 rollback.push(format!("eski faylni qaytarish: {e}"));
             } else {
                 let _ = std::fs::remove_file(&failed);
+                // The failed setup may already have changed the registrations (its first step
+                // is rewriting firewall rules and scheduled tasks): recreate them from the
+                // restored executable, or a later discovery/update silently stops working.
+                if let Err(e) = run_setup_transaction(&exe) {
+                    rollback.push(format!("eski faylni qayta ro'yxatdan o'tkazish: {e:#}"));
+                }
             }
             let _ = std::fs::write(&result_path, "23");
             self.inner.lock().unwrap().busy = None;
@@ -925,6 +922,29 @@ impl Engine {
     pub fn flush_commits(&self) {
         for (ok, m) in self.shield.flush_commits() {
             self.push(ok, m);
+        }
+    }
+}
+
+/// Runs `exe setup` and waits for it. Registration (service, watchdog, sign-in start, firewall,
+/// updater tasks) is part of an update transaction: a timeout or a non-zero status must undo the
+/// executable swap instead of being recorded as success.
+#[cfg(windows)]
+fn run_setup_transaction(exe: &std::path::Path) -> Result<()> {
+    let mut child = sh::quiet(std::process::Command::new(exe).arg("setup"))
+        .spawn()
+        .context("setup ishga tushmadi")?;
+    let started = Instant::now();
+    loop {
+        match child.try_wait().context("setup holatini o'qib bo'lmadi")? {
+            Some(status) if status.success() => return Ok(()),
+            Some(status) => bail!("setup xato kodi {}", status.code().unwrap_or(-1)),
+            None if started.elapsed() >= Duration::from_secs(90) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                bail!("setup 90 soniyada tugamadi");
+            }
+            None => std::thread::sleep(Duration::from_millis(500)),
         }
     }
 }

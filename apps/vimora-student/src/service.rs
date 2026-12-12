@@ -780,12 +780,9 @@ fn register() -> Result<()> {
 #[cfg(windows)]
 fn register_rest(exe: &str) -> Result<()> {
     let sh = |cmd: &str, args: &[&str]| -> Result<()> {
-        crate::sh::run_ok(cmd, args).map(|_| ()).with_context(|| {
-            format!(
-                "setup: {cmd} {} falló",
-                args.first().copied().unwrap_or("")
-            )
-        })
+        crate::sh::run_ok(cmd, args)
+            .map(|_| ())
+            .with_context(|| format!("setup: {cmd} {} falló", args.first().copied().unwrap_or("")))
     };
     let quiet = |cmd: &str, args: &[&str]| {
         let _ = crate::sh::run(cmd, args);

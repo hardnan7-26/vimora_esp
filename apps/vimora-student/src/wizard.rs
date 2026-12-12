@@ -742,9 +742,7 @@ impl Wizard {
                                 .color(p.text),
                         );
                         ui.add_space(4.0);
-                        ui.label(
-                            egui::RichText::new(detail).size(11.0).color(p.muted),
-                        );
+                        ui.label(egui::RichText::new(detail).size(11.0).color(p.muted));
                     });
                 }
             });

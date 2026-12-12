@@ -94,6 +94,16 @@ Var TraceFile
   nsExec::Exec '"$SYSDIR\schtasks.exe" /run /tn "Vimora Service"'
   Pop $1
 !macroend
+; Lighter recovery when the old program must keep its own pending work (e.g. a frozen PC whose
+; purge runs after the restart): re-enable and start the service without running setup again.
+!macro EnableServiceTasks
+  nsExec::Exec '"$SYSDIR\schtasks.exe" /change /tn "Vimora Service Watchdog" /enable'
+  Pop $1
+  nsExec::Exec '"$SYSDIR\schtasks.exe" /change /tn "Vimora Service" /enable'
+  Pop $1
+  nsExec::Exec '"$SYSDIR\schtasks.exe" /run /tn "Vimora Service"'
+  Pop $1
+!macroend
 
 Var Role        ; "student" | "teacher"
 Var Silent
@@ -108,6 +118,8 @@ Var ByTeacher
 Var RadioStudent
 Var RadioTeacher
 Var InstallMutex
+Var InstallFail  ; "0" or the error code: Abort only leaves the current Function, so every
+                 ; caller must check this flag or the install would continue after a failure.
 
 ; --- pages (only when Vimora's own setup window could not open) -------------------------------
 Page custom RolePage RolePageLeave
@@ -179,6 +191,7 @@ Function .onInit
   StrCpy $KillFull "0"
   StrCpy $CleanInstall "0"
   StrCpy $InPlace "0"
+  StrCpy $InstallFail "0"
   System::Call 'kernel32::GetTickCount() i .r9'
   ReadEnvStr $R8 ProgramData
   ${If} $R8 == ""
@@ -342,6 +355,7 @@ Function AcquireInstallLock
   ${OrIf} $0 == 183
     !insertmacro Trace "another installer is active"
     MessageBox MB_OK|MB_ICONSTOP "$(InstallRunning)" /SD IDOK
+    StrCpy $InstallFail "25"
     SetErrorLevel 25
     Abort
   ${EndIf}
@@ -349,17 +363,26 @@ FunctionEnd
 
 Section "Vimora"
   Call AcquireInstallLock
+  ${If} $InstallFail != "0"
+    Goto install_finish
+  ${EndIf}
   !insertmacro Trace "install role=$Role clean=$CleanInstall silent=$Silent"
   ${If} $Role == "teacher"
     Call InstallTeacher
   ${Else}
     Call InstallStudent
   ${EndIf}
-  ; The language both programs start in (chosen in the setup window).
-  ${If} $Lang != ""
-    WriteRegStr HKLM "Software\Vimora" "Language" $Lang
+  ${If} $InstallFail == "0"
+    ; The language both programs start in (chosen in the setup window).
+    ${If} $Lang != ""
+      WriteRegStr HKLM "Software\Vimora" "Language" $Lang
+    ${EndIf}
+    !insertmacro Trace "install finished"
+  ${Else}
+    ; Abort inside a Function only returns to this Section: never log success after a failure.
+    !insertmacro Trace "install aborted code=$InstallFail"
   ${EndIf}
-  !insertmacro Trace "install finished"
+  install_finish:
   FileClose $TraceFile
   System::Call 'kernel32::CloseHandle(i $InstallMutex)'
 SectionEnd
@@ -382,6 +405,10 @@ Function InstallStudent
   ${EndIf}
   ${If} $CleanInstall == "1"
     Call CleanPreviousInstall
+    ; A failed clean (or a frozen PC) must stop the whole install, not just that function.
+    ${If} $InstallFail != "0"
+      Abort
+    ${EndIf}
   ${EndIf}
   SetOutPath "$INSTDIR"
   nsExec::Exec '"$SYSDIR\takeown.exe" /f "$INSTDIR" /r /d y'
@@ -397,6 +424,7 @@ Function InstallStudent
     !insertmacro Trace "staging failed"
     !insertmacro RestoreService
     !insertmacro Step "error"
+    StrCpy $InstallFail "22"
     SetErrorLevel 22
     Abort "$(SwapFailed)"
   ${EndIf}
@@ -415,6 +443,7 @@ Function InstallStudent
     !insertmacro Trace "replacement failed; previous executable restored when possible"
     !insertmacro RestoreService
     !insertmacro Step "error"
+    StrCpy $InstallFail "22"
     SetErrorLevel 22
     Abort "$(SwapFailed)"
   ${EndIf}
@@ -430,6 +459,7 @@ Function InstallStudent
     !insertmacro Trace "uninstaller write failed"
     !insertmacro RestoreService
     !insertmacro Step "error"
+    StrCpy $InstallFail "22"
     SetErrorLevel 22
     Abort "$(SwapFailed)"
   ${EndIf}
@@ -456,6 +486,7 @@ Function InstallStudent
     nsExec::Exec '"$SYSDIR\schtasks.exe" /run /tn "Vimora Service"'
     Pop $1
     !insertmacro Step "error"
+    StrCpy $InstallFail "23"
     SetErrorLevel 23
     Abort "$(SetupFailed)"
   ${EndIf}
@@ -511,11 +542,19 @@ Function ${UN}KillPrevious
   nsExec::Exec '"$SYSDIR\schtasks.exe" /create /f /tn "Vimora Kill $9" /tr "cmd.exe /c $WINDIR\Temp\vimora-kill-$9.cmd" /sc once /st 00:00 /ru SYSTEM /rl HIGHEST'
   Pop $0
   ${If} $0 != "0"
+    ; Never leave a half-created task behind: $9 changes on every run, so nobody would
+    ; ever clean it up.
+    nsExec::Exec '"$SYSDIR\schtasks.exe" /delete /f /tn "Vimora Kill $9"'
+    Pop $0
+    Delete "$WINDIR\Temp\vimora-kill-$9.cmd"
     Return
   ${EndIf}
   nsExec::Exec '"$SYSDIR\schtasks.exe" /run /tn "Vimora Kill $9"'
   Pop $0
   ${If} $0 != "0"
+    nsExec::Exec '"$SYSDIR\schtasks.exe" /delete /f /tn "Vimora Kill $9"'
+    Pop $0
+    Delete "$WINDIR\Temp\vimora-kill-$9.cmd"
     Return
   ${EndIf}
   StrCpy $1 0
@@ -670,6 +709,7 @@ Function CleanPreviousInstall
   FileOpen $0 "$WINDIR\Temp\vimora-kill-done-$9.txt" r
   ${If} ${Errors}
     !insertmacro RestoreService
+    StrCpy $InstallFail "24"
     SetErrorLevel 24
     Abort "$(StopFailed)"
   ${EndIf}
@@ -678,6 +718,7 @@ Function CleanPreviousInstall
   StrCpy $2 $2 2
   ${If} $2 != "ok"
     !insertmacro RestoreService
+    StrCpy $InstallFail "24"
     SetErrorLevel 24
     Abort "$(StopFailed)"
   ${EndIf}
@@ -690,6 +731,8 @@ Function CleanPreviousInstall
     nsExec::Exec '"$INSTDIR\uninstall.exe" /S /BYTEACHER'
     Pop $0
     ${If} $0 == "3"
+      !insertmacro EnableServiceTasks
+      StrCpy $InstallFail "24"
       SetErrorLevel 24
       Abort "$(UnFrozen)"
     ${EndIf}
@@ -707,6 +750,8 @@ Function CleanPreviousInstall
     nsExec::Exec /TIMEOUT=90000 '"$INSTDIR\$ExeName" purge'
     Pop $0
     ${If} $0 == "3"
+      !insertmacro EnableServiceTasks
+      StrCpy $InstallFail "24"
       SetErrorLevel 24
       Abort "$(UnFrozen)"
     ${EndIf}
@@ -718,6 +763,7 @@ Function CleanPreviousInstall
   FileOpen $0 "$WINDIR\Temp\vimora-kill-done-$9.txt" r
   ${If} ${Errors}
     !insertmacro RestoreService
+    StrCpy $InstallFail "24"
     SetErrorLevel 24
     Abort "$(StopFailed)"
   ${EndIf}
@@ -726,6 +772,7 @@ Function CleanPreviousInstall
   StrCpy $2 $2 2
   ${If} $2 != "ok"
     !insertmacro RestoreService
+    StrCpy $InstallFail "24"
     SetErrorLevel 24
     Abort "$(StopFailed)"
   ${EndIf}
@@ -745,6 +792,7 @@ Function CleanPreviousInstall
   ${OrIf} ${FileExists} "$INSTDIR\vimora-client.exe"
   ${OrIf} ${FileExists} "$INSTDIR\uninstall.exe"
     !insertmacro RestoreService
+    StrCpy $InstallFail "24"
     SetErrorLevel 24
     Abort "$(StopFailed)"
   ${EndIf}
@@ -759,6 +807,7 @@ Function InstallTeacher
   File "/oname=vimora-teacher.new.exe" "${BINDIR}\vimora-teacher.exe"
   ${If} ${Errors}
   ${OrIfNot} ${FileExists} "$INSTDIR\vimora-teacher.new.exe"
+    StrCpy $InstallFail "22"
     SetErrorLevel 22
     Abort "$(SwapFailed)"
   ${EndIf}
@@ -769,6 +818,7 @@ Function InstallTeacher
     ClearErrors
     Rename "$INSTDIR\vimora-teacher.exe" "$INSTDIR\vimora-teacher.old-$9.exe"
     ${If} ${Errors}
+      StrCpy $InstallFail "22"
       SetErrorLevel 22
       Abort "$(SwapFailed)"
     ${EndIf}
@@ -779,14 +829,15 @@ Function InstallTeacher
     ${If} ${FileExists} "$INSTDIR\vimora-teacher.old-$9.exe"
       Rename "$INSTDIR\vimora-teacher.old-$9.exe" "$INSTDIR\vimora-teacher.exe"
     ${EndIf}
+    StrCpy $InstallFail "22"
     SetErrorLevel 22
     Abort "$(SwapFailed)"
   ${EndIf}
   ClearErrors
   File "/oname=vimora.ico" "vimora.ico"
   ${If} ${Errors}
-    SetErrorLevel 22
-    Abort "$(SwapFailed)"
+    ; Cosmetic, same as the student: never fail a teacher update over the icon.
+    !insertmacro Trace "icon write failed (non-fatal)"
   ${EndIf}
   WriteUninstaller "$INSTDIR\uninstall.exe"
   ; Student computers connect on TCP 47801.

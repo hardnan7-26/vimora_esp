@@ -1137,7 +1137,10 @@ mod tests {
         ];
         for (uz, _, _, es) in ROWS {
             for marker in MARKERS {
-                assert!(!es.contains(marker), "Uzbek example marker {marker:?}: {uz}");
+                assert!(
+                    !es.contains(marker),
+                    "Uzbek example marker {marker:?}: {uz}"
+                );
             }
         }
     }
