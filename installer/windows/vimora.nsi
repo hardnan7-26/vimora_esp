@@ -1,4 +1,4 @@
-; Vimora installer for Windows (NSIS 3) — builds on Linux too (`makensis`), no Windows needed.
+﻿; Vimora installer for Windows (NSIS 3) — builds on Linux too (`makensis`), no Windows needed.
 ;
 ; Two programs, one installer: the teacher program and the student program. Everything goes into
 ; one folder, C:\Program Files (x86)\Vimora (fixed, no folder page).
@@ -401,6 +401,34 @@ Function InstallStudent
       StrCpy $INSTDIR "${LEGACY}"
       StrCpy $ExeName "vimora-client.exe"
       StrCpy $InPlace "1"
+    ${EndIf}
+  ${EndIf}
+  ; Migrating from the old 0.3.1x client: its guard only lets SYSTEM end it, so a plain
+  ; taskkill from an admin installer can fail and leave the old agent running. Stop it with
+  ; the same SYSTEM helper a normal update uses, and abort instead of installing two agents.
+  ${If} "${LEGACY}" != "$INSTDIR"
+  ${AndIf} ${FileExists} "${LEGACY}\vimora-client.exe"
+  ${AndIf} $InPlace != "1"
+    !insertmacro Trace "stopping legacy client"
+    StrCpy $KillFull "0"
+    Call KillPrevious
+    ClearErrors
+    FileOpen $0 "$WINDIR\Temp\vimora-kill-done-$9.txt" r
+    ${If} ${Errors}
+      !insertmacro RestoreService
+      !insertmacro Step "error"
+      StrCpy $InstallFail "24"
+      Abort
+    ${EndIf}
+    FileRead $0 $2
+    FileClose $0
+    Delete "$WINDIR\Temp\vimora-kill-done-$9.txt"
+    StrCpy $2 $2 2
+    ${If} $2 != "ok"
+      !insertmacro RestoreService
+      !insertmacro Step "error"
+      StrCpy $InstallFail "24"
+      Abort
     ${EndIf}
   ${EndIf}
   ${If} $CleanInstall == "1"
