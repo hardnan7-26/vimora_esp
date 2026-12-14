@@ -48,7 +48,12 @@ impl TeacherApp {
         let id = v.id;
         let control = v.control;
         let Some(info) = all.iter().find(|s| s.id == id) else {
-            self.viewer = None; // computer disconnected
+            // Keep the viewer while the connection still exists: a list refresh can briefly
+            // omit the computer, and closing the viewer here made "Control" look like it
+            // immediately closed itself. Only a real disconnect drops the viewer.
+            if !self.hub.lock().unwrap().students.contains_key(&id) {
+                self.viewer = None;
+            }
             return;
         };
         let tex = self.textures.get(&id).map(|t| t.1.clone());

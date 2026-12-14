@@ -206,14 +206,33 @@ mod imp {
             if w <= 0 || h <= 0 {
                 bail!("no screen");
             }
+            let bytes = (w as usize)
+                .checked_mul(h as usize)
+                .and_then(|n| n.checked_mul(4))
+                .ok_or_else(|| anyhow::anyhow!("screen dimensions are too large"))?;
             unsafe {
                 let screen = GetDC(null_mut());
                 if screen.is_null() {
                     bail!("GetDC failed (no interactive desktop?)");
                 }
                 let mem = CreateCompatibleDC(screen);
+                if mem.is_null() {
+                    ReleaseDC(null_mut(), screen);
+                    bail!("CreateCompatibleDC failed");
+                }
                 let bmp = CreateCompatibleBitmap(screen, w, h);
+                if bmp.is_null() {
+                    DeleteDC(mem);
+                    ReleaseDC(null_mut(), screen);
+                    bail!("CreateCompatibleBitmap failed");
+                }
                 let old = SelectObject(mem, bmp as _);
+                if old.is_null() {
+                    DeleteObject(bmp as _);
+                    DeleteDC(mem);
+                    ReleaseDC(null_mut(), screen);
+                    bail!("SelectObject failed");
+                }
                 let ok = BitBlt(mem, 0, 0, w, h, screen, x, y, SRCCOPY | CAPTUREBLT);
                 if cursor {
                     draw_pointer(mem, x, y);
@@ -226,7 +245,7 @@ mod imp {
                 bi.bmiHeader.biPlanes = 1;
                 bi.bmiHeader.biBitCount = 32;
                 bi.bmiHeader.biCompression = BI_RGB as _;
-                let mut buf = vec![0u8; (w * h * 4) as usize];
+                let mut buf = vec![0u8; bytes];
                 let lines = GetDIBits(
                     mem,
                     bmp,

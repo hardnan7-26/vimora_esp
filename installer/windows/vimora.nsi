@@ -104,6 +104,40 @@ Var TraceFile
   nsExec::Exec '"$SYSDIR\schtasks.exe" /run /tn "Vimora Service"'
   Pop $1
 !macroend
+; If the old agent cannot be stopped in this session, leave its tasks disabled so the next
+; reboot starts Windows without it. The user can then run the installer again without fighting
+; a permanently restarted guard, and the previous files have not been replaced yet.
+!macro DisableVimoraTasks
+  nsExec::Exec 'powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $$_.TaskName -match $\"Vimora$\" } | Disable-ScheduledTask -ErrorAction SilentlyContinue"'
+  Pop $0
+!macroend
+; Stop the old version before writing next to it. Its guard may restart it, and an older
+; install can leave the destination unwritable even for an elevated administrator. The SYSTEM
+; helper stops it and repairs the destination ACL, so staging and replacement can proceed.
+!macro StopOldBeforeFiles
+  StrCpy $KillFull "0"
+  Call KillPrevious
+  ClearErrors
+  FileOpen $0 "$WINDIR\Temp\vimora-kill-done-$9.txt" r
+  ${If} ${Errors}
+    !insertmacro DisableVimoraTasks
+    !insertmacro Step "error"
+    StrCpy $InstallFail "24"
+    SetErrorLevel 24
+    Abort "$(StopFailed)"
+  ${EndIf}
+  FileRead $0 $2
+  FileClose $0
+  Delete "$WINDIR\Temp\vimora-kill-done-$9.txt"
+  StrCpy $2 $2 2
+  ${If} $2 != "ok"
+    !insertmacro DisableVimoraTasks
+    !insertmacro Step "error"
+    StrCpy $InstallFail "24"
+    SetErrorLevel 24
+    Abort "$(StopFailed)"
+  ${EndIf}
+!macroend
 
 Var Role        ; "student" | "teacher"
 Var Silent
@@ -448,8 +482,12 @@ Function InstallStudent
       Abort
     ${EndIf}
   ${EndIf}
+  ${If} $CleanInstall != "1"
+    !insertmacro StopOldBeforeFiles
+  ${EndIf}
   SetOutPath "$INSTDIR"
-  ; Try to ensure write access. If the folder exists but is locked, this helps.
+  ; Try to ensure write access. If no old version triggered the SYSTEM repair above, this
+  ; still helps with a folder left behind by a failed installation.
   ${If} ${FileExists} "$INSTDIR"
     nsExec::Exec '"$SYSDIR\takeown.exe" /f "$INSTDIR" /r /d y'
     Pop $0
@@ -579,7 +617,8 @@ Function ${UN}KillPrevious
   ${EndIf}
   FileWrite $0 "@echo off$\r$\n"
   FileWrite $0 "set $\"LOG=%WINDIR%\Temp\vimora-kill.log$\"$\r$\n"
-  FileWrite $0 "echo --- %DATE% %TIME% install=$9 full=$KillFull >> $\"%LOG%$\"$\r$\n"
+  FileWrite $0 "set $\"D=$INSTDIR$\"$\r$\n"
+  FileWrite $0 "echo --- %DATE% %TIME% install=$9 full=$KillFull dir=$\"%D%$\" >> $\"%LOG%$\"$\r$\n"
   FileWrite $0 "powershell -NoProfile -ExecutionPolicy Bypass -Command $\"Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $$_.TaskName -match 'Vimora' -and $$_.TaskName -notmatch 'Vimora (Kill|Swap)' } | Disable-ScheduledTask -ErrorAction SilentlyContinue$\" >> $\"%LOG%$\" 2>&1$\r$\n"
   ${If} $KillFull == "1"
     FileWrite $0 "powershell -NoProfile -ExecutionPolicy Bypass -Command $\"Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $$_.TaskName -match 'Vimora' -and $$_.TaskName -notmatch 'Vimora (Kill|Swap)' } | ForEach-Object { Unregister-ScheduledTask -TaskName $$_.TaskName -TaskPath $$_.TaskPath -Confirm:$$false -ErrorAction SilentlyContinue }$\" >> $\"%LOG%$\" 2>&1$\r$\n"
@@ -597,6 +636,18 @@ Function ${UN}KillPrevious
   FileWrite $0 "echo fail>$\"%WINDIR%\Temp\vimora-kill-done-$9.txt$\"$\r$\n"
   FileWrite $0 "exit /b 1$\r$\n"
   FileWrite $0 ":stopped$\r$\n"
+  ; Repair the destination from SYSTEM. An older Vimora (or a broken ACL) can leave the
+  ; install folder unwritable even for an elevated administrator; a SYSTEM task can take
+  ; ownership and restore inherited permissions before the installer writes the new file.
+  FileWrite $0 "if not exist $\"%D%$\" mkdir $\"%D%$\" >> $\"%LOG%$\" 2>&1$\r$\n"
+  FileWrite $0 "takeown /f $\"%D%$\" /r /d y >> $\"%LOG%$\" 2>&1$\r$\n"
+  FileWrite $0 "icacls $\"%D%$\" /reset /T /C >> $\"%LOG%$\" 2>&1$\r$\n"
+  FileWrite $0 "icacls $\"%D%$\" /grant *S-1-5-32-544:(OI)(CI)F /T /C >> $\"%LOG%$\" 2>&1$\r$\n"
+  ; The same repair for the old C:\Program Files\Vimora location. It can hold the other half
+  ; of a 0.3.1x install (vimora-server.exe or vimora-client.exe) that survived earlier removals.
+  FileWrite $0 "if exist $\"${LEGACY}$\" takeown /f $\"${LEGACY}$\" /r /d y >> $\"%LOG%$\" 2>&1$\r$\n"
+  FileWrite $0 "if exist $\"${LEGACY}$\" icacls $\"${LEGACY}$\" /reset /T /C >> $\"%LOG%$\" 2>&1$\r$\n"
+  FileWrite $0 "if exist $\"${LEGACY}$\" icacls $\"${LEGACY}$\" /grant *S-1-5-32-544:(OI)(CI)F /T /C >> $\"%LOG%$\" 2>&1$\r$\n"
   FileWrite $0 "echo ok>$\"%WINDIR%\Temp\vimora-kill-done-$9.txt$\"$\r$\n"
   FileWrite $0 "exit /b 0$\r$\n"
   FileClose $0
@@ -743,18 +794,15 @@ Function RemoveLegacyStudent
   ${If} "${LEGACY}" == "$INSTDIR"
     Return
   ${EndIf}
-  ${IfNot} ${FileExists} "${LEGACY}\vimora-client.exe"
-    Return
-  ${EndIf}
+  ; Never leave one half of an old 0.3.1x installation behind. The old client and server
+  ; shared this folder; keeping either one lets the old version start again and reinstall
+  ; itself after the new version is uninstalled.
   nsExec::Exec '"$SYSDIR\taskkill.exe" /F /IM vimora-client.exe'
   Pop $0
+  nsExec::Exec '"$SYSDIR\taskkill.exe" /F /IM vimora-server.exe'
+  Pop $0
   Sleep 1000
-  ${If} ${FileExists} "${LEGACY}\vimora-server.exe"
-    ; A teacher program lives there too: only the student's files go.
-    Delete /REBOOTOK "${LEGACY}\vimora-client.exe"
-  ${Else}
-    RMDir /r /REBOOTOK "${LEGACY}"
-  ${EndIf}
+  RMDir /r /REBOOTOK "${LEGACY}"
 FunctionEnd
 
 ; Reinstalación limpia: solo tras /CLEAN y su confirmación. Pasa el desinstalador de la versión
@@ -868,15 +916,25 @@ Function InstallTeacher
     ${If} $InstallFail != "0"
       Abort
     ${EndIf}
+  ${Else}
+    !insertmacro StopOldBeforeFiles
   ${EndIf}
   SetOutPath "$INSTDIR"
+  ${If} ${FileExists} "$INSTDIR"
+    nsExec::Exec '"$SYSDIR\takeown.exe" /f "$INSTDIR" /r /d y'
+    Pop $0
+    nsExec::Exec '"$SYSDIR\icacls.exe" "$INSTDIR" /grant "*S-1-5-32-544:(OI)(CI)F" /T /C'
+    Pop $0
+  ${EndIf}
   !insertmacro Step "files"
   Delete "$INSTDIR\vimora-teacher.new.exe"
   ClearErrors
   File "/oname=vimora-teacher.new.exe" "${BINDIR}\vimora-teacher.exe"
   ${If} ${Errors}
   ${OrIfNot} ${FileExists} "$INSTDIR\vimora-teacher.new.exe"
+    !insertmacro Trace "teacher staging failed"
     StrCpy $InstallFail "22"
+    MessageBox MB_OK|MB_ICONSTOP "$(PermissionDenied)"
     SetErrorLevel 22
     Abort "$(SwapFailed)"
   ${EndIf}
@@ -940,17 +998,24 @@ Function InstallTeacher
   WriteRegDWORD HKLM "${UNKEY}" "NoRepair" 1
   DeleteRegValue HKLM "${UNKEY}" "NoRemove"
   DeleteRegValue HKLM "${UNKEY}" "SystemComponent"
-  ; The 0.3.27 teacher program in C:\Program Files\Vimora.
-  ${If} "${LEGACY}" != "$INSTDIR"
-  ${AndIf} ${FileExists} "${LEGACY}\vimora-server.exe"
+  ; The 0.3.1x programs used vimora-client.exe / vimora-server.exe. Remove both aliases even
+  ; when the update happened in place: a surviving old server or client can start again later
+  ; and restore Vimora after an uninstall. The new program uses vimora-student.exe or
+  ; vimora-teacher.exe, so these names in the legacy folder are always the old copy.
+  ${If} ${FileExists} "${LEGACY}\vimora-server.exe"
     nsExec::Exec '"$SYSDIR\taskkill.exe" /F /IM vimora-server.exe'
     Pop $0
-    Sleep 1000
-    ${If} ${FileExists} "${LEGACY}\vimora-client.exe"
-      Delete /REBOOTOK "${LEGACY}\vimora-server.exe"
-    ${Else}
-      RMDir /r /REBOOTOK "${LEGACY}"
-    ${EndIf}
+    Sleep 500
+    Delete /REBOOTOK "${LEGACY}\vimora-server.exe"
+  ${EndIf}
+  ${If} ${FileExists} "${LEGACY}\vimora-client.exe"
+    nsExec::Exec '"$SYSDIR\taskkill.exe" /F /IM vimora-client.exe'
+    Pop $0
+    Sleep 500
+    Delete /REBOOTOK "${LEGACY}\vimora-client.exe"
+  ${EndIf}
+  ${If} "${LEGACY}" != "$INSTDIR"
+    RMDir /r /REBOOTOK "${LEGACY}"
   ${EndIf}
   ; After its own update (silent) the program comes back; a new install starts it too.
   ${If} $Silent == "1"
@@ -1090,18 +1155,25 @@ Section "Uninstall"
   DeleteRegValue HKLM "${RUNKEY}" "VimoraStudent"
   DeleteRegValue HKLM "${RUNKEY}" "VimoraConsole"
   DeleteRegValue HKLM "${RUNKEY}" "VimoraTeacher"
+  ; Names used by the 0.3.1x client/server pair.
+  DeleteRegValue HKLM "${RUNKEY}" "VimoraClient"
+  DeleteRegValue HKLM "${RUNKEY}" "VimoraServer"
   DeleteRegKey HKLM "${UNKEY}"
   DeleteRegKey HKLM "Software\Vimora"
   Delete "$SMPROGRAMS\Vimora.lnk"
   Delete "$DESKTOP\Vimora.lnk"
+  ; Remove every old location, not just one branch. A leftover vimora-server.exe /
+  ; vimora-client.exe in C:\\Program Files\\Vimora lets the pre-0.3.28 version start again and
+  ; reinstall itself. The SYSTEM helper above already stopped them and restored write access;
+  ; make the administrator's own identity the owner for any folder that is still protected.
+  nsExec::Exec '"$SYSDIR\takeown.exe" /f "${LEGACY}" /r /d y'
+  Pop $0
+  nsExec::Exec '"$SYSDIR\icacls.exe" "${LEGACY}" /reset /T /C'
+  Pop $0
+  nsExec::Exec '"$SYSDIR\icacls.exe" "${LEGACY}" /grant "*S-1-5-32-544:(OI)(CI)F" /T /C'
+  Pop $0
+  RMDir /r /REBOOTOK "${LEGACY}"
   RMDir /r /REBOOTOK "$INSTDIR"
-  ${If} "${LEGACY}" != "$INSTDIR"
-    ${If} ${FileExists} "${LEGACY}\vimora-server.exe"
-      Delete /REBOOTOK "${LEGACY}\vimora-client.exe"
-    ${Else}
-      RMDir /r /REBOOTOK "${LEGACY}"
-    ${EndIf}
-  ${EndIf}
   ReadEnvStr $0 ProgramData
   ${If} $0 != ""
     RMDir /r "$0\Vimora"
