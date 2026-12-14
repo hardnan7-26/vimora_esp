@@ -272,7 +272,12 @@ Function .onInit
     ; those (and other pre-launch codes) fall back to the plain NSIS page. Real installer
     ; failures (20+) must never reopen a second installer and hide the original error.
     !insertmacro Trace "setup-wizard start"
+    ; The wizard starts this same installer again. Close our handle while that child owns the
+    ; log: two independent write offsets would overwrite each other's lines and corrupt the
+    ; very trace needed to diagnose a failed install. Reopen in append mode afterwards.
+    FileClose $TraceFile
     ExecWait '"$PLUGINSDIR\vimora-student.exe" setup-wizard "$EXEPATH"' $0
+    FileOpen $TraceFile "$R8\Vimora\updates\install-trace.log" a
     !insertmacro Trace "setup-wizard exit=$0"
     ${If} $0 == 0
     ${OrIf} $0 == 1
@@ -500,12 +505,31 @@ Function InstallStudent
   ${If} $0 != "0"
     ${If} ${FileExists} "$INSTDIR\vimora-student.old-$9.exe"
       Delete "$INSTDIR\vimora-student.failed-$9.exe"
+      ClearErrors
       Rename "$INSTDIR\$ExeName" "$INSTDIR\vimora-student.failed-$9.exe"
-      Rename "$INSTDIR\vimora-student.old-$9.exe" "$INSTDIR\$ExeName"
-      Delete "$INSTDIR\vimora-student.failed-$9.exe"
-      !insertmacro Trace "setup failed; previous executable restored"
-      nsExec::Exec /TIMEOUT=180000 '"$INSTDIR\$ExeName" setup'
-      Pop $1
+      ${If} ${Errors}
+        ; Keep both files for recovery; never claim a rollback that did not happen.
+        !insertmacro Trace "setup failed; could not move the failed new executable aside"
+      ${Else}
+        ClearErrors
+        Rename "$INSTDIR\vimora-student.old-$9.exe" "$INSTDIR\$ExeName"
+        ${If} ${Errors}
+          Sleep 800
+          ClearErrors
+          Rename "$INSTDIR\vimora-student.old-$9.exe" "$INSTDIR\$ExeName"
+        ${EndIf}
+        ${IfNot} ${Errors}
+          Delete "$INSTDIR\vimora-student.failed-$9.exe"
+          !insertmacro Trace "setup failed; previous executable restored"
+          nsExec::Exec /TIMEOUT=180000 '"$INSTDIR\$ExeName" setup'
+          Pop $1
+        ${Else}
+          ; A last-resort boot restore is safer than leaving no executable at the registered
+          ; path. The .old file is kept and the failure is still returned to the wizard.
+          Rename /REBOOTOK "$INSTDIR\vimora-student.old-$9.exe" "$INSTDIR\$ExeName"
+          !insertmacro Trace "rollback deferred to restart; previous executable preserved"
+        ${EndIf}
+      ${EndIf}
     ${EndIf}
     nsExec::Exec '"$SYSDIR\schtasks.exe" /change /tn "Vimora Service Watchdog" /enable'
     Pop $1
@@ -724,9 +748,9 @@ Function RemoveLegacyStudent
   ${EndIf}
 FunctionEnd
 
-; Reinstalación limpia: guarda la configuración, pasa el desinstalador de la versión anterior
-; (silencioso, con /BYTEACHER) y borra lo que quede. La configuración se repone al final, así
-; el PC sigue vinculado a su profesor.
+; Reinstalación limpia: solo tras /CLEAN y su confirmación. Pasa el desinstalador de la versión
+; anterior (silencioso, con /BYTEACHER), borra lo que quede y también la vinculación y los datos
+; por usuario. Una actualización normal nunca entra aquí y conserva toda la configuración.
 Function CleanPreviousInstall
   ; Explicit destructive choice only. Ordinary updates never enter this function and never
   ; delete service.json, pairing or per-user configuration.
@@ -828,6 +852,14 @@ Function CleanPreviousInstall
 FunctionEnd
 
 Function InstallTeacher
+  ; The same explicit clean choice shown for a student also applies to a teacher. Previously
+  ; the wizard confirmed deletion but this path silently ignored /CLEAN.
+  ${If} $CleanInstall == "1"
+    Call CleanPreviousInstall
+    ${If} $InstallFail != "0"
+      Abort
+    ${EndIf}
+  ${EndIf}
   SetOutPath "$INSTDIR"
   !insertmacro Step "files"
   Delete "$INSTDIR\vimora-teacher.new.exe"
@@ -867,7 +899,14 @@ Function InstallTeacher
     ; Cosmetic, same as the student: never fail a teacher update over the icon.
     !insertmacro Trace "icon write failed (non-fatal)"
   ${EndIf}
+  ClearErrors
   WriteUninstaller "$INSTDIR\uninstall.exe"
+  ${If} ${Errors}
+    !insertmacro Trace "teacher uninstaller write failed"
+    StrCpy $InstallFail "22"
+    SetErrorLevel 22
+    Abort "$(SwapFailed)"
+  ${EndIf}
   ; Student computers connect on TCP 47801.
   nsExec::Exec '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name="Vimora Console"'
   Pop $0

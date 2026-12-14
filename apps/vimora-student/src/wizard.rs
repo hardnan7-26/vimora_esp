@@ -27,8 +27,14 @@ const WAIT_FAILED: i32 = 21;
 const INSTALL_FAILED: i32 = 22;
 
 fn failure_code(status: ExitStatus) -> i32 {
-    match status.code() {
+    failure_status_code(status.code())
+}
+
+fn failure_status_code(code: Option<i32>) -> i32 {
+    match code {
         Some(code) if code > NO_WINDOW => code,
+        // 0/1/2/3 belong to the outer wizard protocol; a child installer exiting with one of
+        // them here is not a successful installation and must not reopen the plain NSIS pages.
         _ => INSTALL_FAILED,
     }
 }
@@ -1033,6 +1039,15 @@ mod tests {
         assert_eq!(t(Lang::Es, "s_install"), "Instalación");
         assert_eq!(t(Lang::Es, "failed"), "No se pudo instalar");
         assert!(t(Lang::Es, "clean_d").contains("borra la vinculación"));
+    }
+
+    #[test]
+    fn installer_failures_never_become_wizard_fallback_codes() {
+        for reserved in [None, Some(0), Some(1), Some(2), Some(NO_WINDOW)] {
+            assert_eq!(failure_status_code(reserved), INSTALL_FAILED);
+        }
+        assert_eq!(failure_status_code(Some(23)), 23);
+        assert_eq!(failure_status_code(Some(25)), 25);
     }
 
     #[test]
