@@ -712,7 +712,9 @@ fn register() -> Result<()> {
         ],
     )?;
     // Restart if it ever stops: re-run every minute as a watchdog (a second instance exits on bind).
-    crate::sh::run_ok(
+    // A machine with a restricted Task Scheduler ACL can reject this; the service itself is
+    // already registered above, so do not fail the whole installation for a convenience guard.
+    if let Err(e) = crate::sh::run_ok(
         "schtasks",
         &[
             "/create",
@@ -730,7 +732,9 @@ fn register() -> Result<()> {
             "HIGHEST",
             "/f",
         ],
-    )?;
+    ) {
+        eprintln!("aviso: no se pudo registrar el vigilante: {e:#}");
+    }
     // schtasks' defaults would stop the service on battery power (laptops!), never start it
     // there, and kill it after 3 days: lift all of that. And the student program itself: started
     // by the scheduler the moment any user signs in (earlier than the Run key, which waits for
@@ -752,8 +756,8 @@ fn register() -> Result<()> {
     ))
     .unwrap_or((false, String::new()));
     if !ok {
-        anyhow::bail!(
-            "no se pudieron registrar las tareas del alumno: {}",
+        eprintln!(
+            "aviso: no se pudieron configurar las tareas del alumno: {}",
             crate::sh::tail(&out, 4)
         );
     }
@@ -780,9 +784,15 @@ fn register() -> Result<()> {
 #[cfg(windows)]
 fn register_rest(exe: &str) -> Result<()> {
     let sh = |cmd: &str, args: &[&str]| -> Result<()> {
-        crate::sh::run_ok(cmd, args)
-            .map(|_| ())
-            .with_context(|| format!("setup: {cmd} {} falló", args.first().copied().unwrap_or("")))
+        // These registrations are repaired by the running service and retried on the next
+        // update. A restricted ACL/policy must not turn a working installation into a rollback.
+        if let Err(e) = crate::sh::run_ok(cmd, args) {
+            eprintln!(
+                "aviso setup: {cmd} {} falló: {e:#}",
+                args.first().copied().unwrap_or("")
+            );
+        }
+        Ok(())
     };
     let quiet = |cmd: &str, args: &[&str]| {
         let _ = crate::sh::run(cmd, args);
@@ -848,10 +858,14 @@ fn register_rest(exe: &str) -> Result<()> {
             &program,
         ],
     )?;
-    register_updater_tasks()?;
+    if let Err(e) = register_updater_tasks() {
+        eprintln!("aviso: no se pudieron registrar las tareas de actualización: {e:#}");
+    }
     // Files the teacher sends land in Vimora's own folder; the student may open and save them.
     let files = format!("{dir}\\Files");
-    std::fs::create_dir_all(&files)?;
+    if let Err(e) = std::fs::create_dir_all(&files) {
+        eprintln!("aviso: no se pudo crear la carpeta Files: {e:#}");
+    }
     sh("icacls", &[&files, "/grant", "*S-1-5-32-545:(OI)(CI)M"])?;
     // The entry in the program list: hidden, and without "Uninstall" — only the teacher removes
     // Vimora from a student computer.

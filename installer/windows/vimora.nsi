@@ -546,8 +546,28 @@ Function InstallStudent
   ; setup is the transaction that recreates and starts service, watchdog, sign-in start,
   ; firewall and updater tasks. A missing/zero-looking marker is never treated as success.
   !insertmacro Step "setup"
-  nsExec::Exec /TIMEOUT=180000 '"$INSTDIR\$ExeName" setup'
+  ; Capture setup's own error text: with rollback, this is the only thing that tells us
+  ; which registration step failed on the affected PC.
+  StrCpy $3 "$WINDIR\Temp\vimora-setup-$9.cmd"
+  StrCpy $4 "$WINDIR\Temp\vimora-setup-$9.log"
+  FileOpen $5 "$3" w
+  FileWrite $5 '@echo off$\r$\n'
+  FileWrite $5 '"$INSTDIR\$ExeName" setup > "$4" 2>&1$\r$\n'
+  FileClose $5
+  nsExec::Exec /TIMEOUT=180000 'cmd.exe /C "$3"'
   Pop $0
+  ClearErrors
+  FileOpen $5 "$4" r
+  ${IfNot} ${Errors}
+    StrCpy $6 ""
+    FileRead $5 $6
+    ${If} $6 != ""
+      !insertmacro Trace "setup output: $6"
+    ${EndIf}
+    FileClose $5
+  ${EndIf}
+  Delete "$3"
+  Delete "$4"
   !insertmacro Trace "setup exit=$0"
   ${If} $0 != "0"
     ${If} ${FileExists} "$INSTDIR\vimora-student.old-$9.exe"
