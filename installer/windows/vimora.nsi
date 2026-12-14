@@ -1,4 +1,4 @@
-﻿; Vimora installer for Windows (NSIS 3) — builds on Linux too (`makensis`), no Windows needed.
+; Vimora installer for Windows (NSIS 3) — builds on Linux too (`makensis`), no Windows needed.
 ;
 ; Two programs, one installer: the teacher program and the student program. Everything goes into
 ; one folder, C:\Program Files (x86)\Vimora (fixed, no folder page).
@@ -163,11 +163,15 @@ LangString UpdateDetected ${LANG_SPANISH} "Vimora ya está instalado. Se realiza
 LangString SwapFailed ${LANG_UZBEK} "Dasturni almashtirib bo'lmadi: Vimora hali ochiq bo'lishi mumkin. Vimorani yoping va o'rnatuvchini qayta ishga tushiring (yoki toza o'rnatishni tanlang)."
 LangString SwapFailed ${LANG_RUSSIAN} "Не удалось заменить программу: возможно, Vimora ещё запущена. Закройте Vimora и запустите установщик снова (или выберите чистую установку)."
 LangString SwapFailed ${LANG_ENGLISH} "Could not replace the program: Vimora may still be running. Close Vimora and run the installer again (or pick the clean install)."
-LangString SwapFailed ${LANG_SPANISH} "No se pudo reemplazar el programa: puede que Vimora siga abierto. Cierra Vimora y vuelve a ejecutar el instalador (o elige la reinstalación limpia)."
+LangString SwapFailed ${LANG_SPANISH} "No se pudo reemplazar el programa: puede que Vimora siga abierto o la carpeta está bloqueada. Cierra Vimora, reinicia el equipo y vuelve a ejecutar el instalador (o elige la reinstalación limpia)."
+LangString PermissionDenied ${LANG_UZBEK} "Faylga yozish mufaqsatsiz. Faylni admin sifatida ishga tushiring yoki to'zalashni tanlang."
+LangString PermissionDenied ${LANG_RUSSIAN} "Не удалось записать в целевую папку. Запустите установщик от имени администратора или используйте чистую установку."
+LangString PermissionDenied ${LANG_ENGLISH} "Could not write to the destination folder. Run the installer as administrator or use the clean install."
+LangString PermissionDenied ${LANG_SPANISH} "No se pudo escribir en la carpeta de destino. Ejecuta el instalador como administrador o usa la reinstalación limpia."
 LangString CleanAsk ${LANG_UZBEK} "Avvalgi Vimora butunlay o'chirilib, qaytadan o'rnatilsinmi? Juftlik va foydalanuvchi ma'lumotlari o'chadi."
 LangString CleanAsk ${LANG_RUSSIAN} "Полностью удалить прежнюю Vimora и установить заново? Сопряжение и данные пользователей будут удалены."
 LangString CleanAsk ${LANG_ENGLISH} "Completely remove the previous Vimora and reinstall? Pairing and per-user data will be deleted."
-LangString CleanAsk ${LANG_SPANISH} "¿Eliminar por completo la versión anterior y reinstalar? Se borrarán la vinculación y los datos de usuario."
+LangString CleanAsk ${LANG_SPANISH} "¿Eliminar por completo la versión anterior e instalar de nuevo? Se borrarán la vinculación y los datos de usuario. Úsalo si la instalación normal falla."
 LangString InstallRunning ${LANG_UZBEK} "Boshqa Vimora o'rnatuvchisi ishlayapti. Uni tugatishini kuting."
 LangString InstallRunning ${LANG_RUSSIAN} "Другой установщик Vimora уже работает. Дождитесь его завершения."
 LangString InstallRunning ${LANG_ENGLISH} "Another Vimora installer is already running. Wait for it to finish."
@@ -433,6 +437,7 @@ Function InstallStudent
       !insertmacro RestoreService
       !insertmacro Step "error"
       StrCpy $InstallFail "24"
+      MessageBox MB_OK|MB_ICONSTOP "$(StopFailed)"
       Abort
     ${EndIf}
   ${EndIf}
@@ -444,10 +449,13 @@ Function InstallStudent
     ${EndIf}
   ${EndIf}
   SetOutPath "$INSTDIR"
-  nsExec::Exec '"$SYSDIR\takeown.exe" /f "$INSTDIR" /r /d y'
-  Pop $0
-  nsExec::Exec '"$SYSDIR\icacls.exe" "$INSTDIR" /reset /T /C'
-  Pop $0
+  ; Try to ensure write access. If the folder exists but is locked, this helps.
+  ${If} ${FileExists} "$INSTDIR"
+    nsExec::Exec '"$SYSDIR\takeown.exe" /f "$INSTDIR" /r /d y'
+    Pop $0
+    nsExec::Exec '"$SYSDIR\icacls.exe" "$INSTDIR" /grant "*S-1-5-32-544:(OI)(CI)F" /T /C'
+    Pop $0
+  ${EndIf}
   !insertmacro Step "files"
   Delete "$INSTDIR\vimora-student.new.exe"
   ClearErrors
@@ -458,6 +466,7 @@ Function InstallStudent
     !insertmacro RestoreService
     !insertmacro Step "error"
     StrCpy $InstallFail "22"
+    MessageBox MB_OK|MB_ICONSTOP "$(PermissionDenied)"
     SetErrorLevel 22
     Abort "$(SwapFailed)"
   ${EndIf}
@@ -904,6 +913,7 @@ Function InstallTeacher
   ${If} ${Errors}
     !insertmacro Trace "teacher uninstaller write failed"
     StrCpy $InstallFail "22"
+    MessageBox MB_OK|MB_ICONSTOP "$(PermissionDenied)"
     SetErrorLevel 22
     Abort "$(SwapFailed)"
   ${EndIf}
