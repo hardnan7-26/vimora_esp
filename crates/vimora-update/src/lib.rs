@@ -331,9 +331,16 @@ impl Release {
         is_newer(&self.version, current())
     }
 
+    /// The installer for `role` in this release. Files are named after the build version while the
+    /// tag may carry a suffix ("v0.3.89-esp" → files "vimora-0.3.89-…"), so fall back on the same
+    /// name pattern the updater uses when it reads SHA256SUMS.
     pub fn asset(&self, role: Role) -> Option<&Asset> {
-        let name = asset_name(role, &self.version);
-        self.assets.iter().find(|a| a.name == name)
+        let want = asset_name(role, &self.version);
+        let target = Target::here(role);
+        self.assets
+            .iter()
+            .find(|a| a.name == want)
+            .or_else(|| self.assets.iter().find(|a| target.matches(&a.name)))
     }
 }
 
@@ -783,6 +790,36 @@ mod tests {
     fn names() {
         let n = asset_name(Role::Student, "0.2.0");
         assert!(n == "vimora-student_0.2.0_amd64.deb" || n == "vimora-0.2.0-windows-x64-setup.exe");
+    }
+
+    #[test]
+    fn asset_accepts_a_suffixed_release_tag() {
+        // The fork tags releases "v0.3.89-esp" while build.sh names the files after the Cargo
+        // version ("vimora-0.3.89-…"): the release must still offer its installer to the teacher.
+        let file = asset_name(Role::Teacher, "0.3.89");
+        let rel = Release {
+            version: "0.3.89-esp".to_string(),
+            page: String::new(),
+            assets: vec![
+                Asset {
+                    name: file.clone(),
+                    url: format!("https://example.invalid/{file}"),
+                    size: 1,
+                },
+                Asset {
+                    name: "SHA256SUMS".to_string(),
+                    url: "https://example.invalid/SHA256SUMS".to_string(),
+                    size: 1,
+                },
+            ],
+        };
+        assert_eq!(
+            rel.asset(Role::Teacher).map(|a| a.name.as_str()),
+            Some(file.as_str())
+        );
+        let sums = format!("ab  {file}\n");
+        let (picked, _) = pick_from_sums(&sums, Role::Teacher, &rel.version).unwrap();
+        assert_eq!(picked, file);
     }
 
     /// Live check against the published release: `cargo test -p vimora-update -- --ignored`.
