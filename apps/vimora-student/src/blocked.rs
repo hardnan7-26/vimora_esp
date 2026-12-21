@@ -1,5 +1,5 @@
 //! Modal shown when a student searches for a forbidden keyword: the whole screen is dimmed, the
-//! browser can't be used until the student acknowledges it ("Tushundim", Enter or Esc).
+//! browser can't be used until the student acknowledges it (the "Got it" button, Enter or Esc).
 
 use eframe::egui;
 use std::time::{Duration, Instant};
@@ -7,6 +7,7 @@ use vimora_ui::{icons, ThemeMode};
 
 pub fn run(word: &str) -> anyhow::Result<()> {
     let word = word.to_string();
+    let lang = crate::layout::language();
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("VIMORA")
@@ -28,6 +29,7 @@ pub fn run(word: &str) -> anyhow::Result<()> {
             Ok(Box::new(Blocked {
                 word,
                 last_focus: Instant::now(),
+                lang,
             }))
         }),
     )
@@ -37,6 +39,7 @@ pub fn run(word: &str) -> anyhow::Result<()> {
 struct Blocked {
     word: String,
     last_focus: Instant,
+    lang: &'static str,
 }
 
 impl eframe::App for Blocked {
@@ -78,25 +81,35 @@ impl eframe::App for Blocked {
                         .layout(egui::Layout::top_down(egui::Align::Center)),
                 );
                 c.add_space(6.0);
-                c.label(egui::RichText::new(icons::SHIELD_BAN).size(46.0).color(p.danger));
+                c.label(
+                    egui::RichText::new(icons::SHIELD_BAN)
+                        .size(46.0)
+                        .color(p.danger),
+                );
                 c.add_space(12.0);
                 c.label(
-                    egui::RichText::new("Búcar prohibido")
+                    egui::RichText::new(crate::i18n::at(self.lang, "search_blocked"))
                         .family(vimora_ui::bold())
                         .size(21.0)
                         .color(p.strong),
                 );
                 c.add_space(10.0);
                 c.label(
-                    egui::RichText::new(format!(
-                        "No se puede buscar con la palabra {} — la página se cierra y se avisa al profesor.",
-                        self.word
-                    ))
+                    egui::RichText::new(
+                        crate::i18n::at(self.lang, "search_blocked_body")
+                            .replacen("{}", &self.word, 1),
+                    )
                     .size(14.0)
                     .color(p.text),
                 );
                 c.add_space(22.0);
-                if vimora_ui::primary_button(&mut c, icons::CHECK, "Entendido").clicked() {
+                if vimora_ui::primary_button(
+                    &mut c,
+                    icons::CHECK,
+                    crate::i18n::at(self.lang, "got_it"),
+                )
+                .clicked()
+                {
                     close = true;
                 }
             });

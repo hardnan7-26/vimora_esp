@@ -10,7 +10,7 @@ pub static ROWS: &[Row] = &[
     ("Papka tanlash", "Choose a folder", "Выбрать папку", "Elegir una carpeta"),
     ("Fayl tanlash", "Choose a file", "Выбрать файл", "Elegir un archivo"),
     ("Yuborilgach ochish", "Open after sending", "Открыть после отправки", "Abrir después de enviar"),
-    ("O'quvchilar ishini Hujjatlar → Topshiriq papkasidan oladi va Hujjatlar/Vimora/Topshiriqlar ga kompyuter nomi bilan saqlaydi.", "Takes the students' work from Documents → Topshiriq and saves it to Documents/VIMORA/Topshiriqlar under each computer's name.", "Забирает работы учеников из «Документы → Topshiriq» и сохраняет в Документы/VIMORA/Topshiriqlar под именем компьютера.", "Toma el trabajo de los alumnos de Documentos → Topshiriq y lo guarda en Documentos/VIMORA/Topshiriqlar con el nombre de cada equipo."),
+    ("O'quvchilar ishini Hujjatlar → Topshiriq papkasidan oladi va Hujjatlar/Vimora/Topshiriqlar ga kompyuter nomi bilan saqlaydi.", "Takes the students' work from Documents → Assignments and saves it to Documents/VIMORA/Assignments under each computer's name.", "Забирает работы учеников из «Документы → Задания» и сохраняет в Документы/VIMORA/Задания под именем компьютера.", "Toma el trabajo de los alumnos de Documentos → Tareas y lo guarda en Documentos/VIMORA/Tareas con el nombre de cada equipo."),
     ("Avto-saqlash", "Autosave", "Автосохранение", "Guardado automático"),
     ("O'zgarishlar darhol saqlanadi. O'chirsangiz, \"Saqlash\" tugmasini bosing.", "Changes are saved at once. If you turn it off, press \"Save\".", "Изменения сохраняются сразу. Если выключить, нажимайте «Сохранить».", "Los cambios se guardan al instante. Si lo desactiva, pulse \"Guardar\"."),
     ("Google, Yandex, Bing, DuckDuckGo va YouTube'da nomaqbul natijalar yashiriladi. O'quvchi o'chira olmaydi.", "Unsuitable results are hidden in Google, Yandex, Bing, DuckDuckGo and YouTube. The student cannot turn it off.", "Неподходящие результаты скрываются в Google, Yandex, Bing, DuckDuckGo и YouTube. Ученик не может это отключить.", "Los resultados no apropiados se ocultan en Google, Yandex, Bing, DuckDuckGo y YouTube. El alumno no puede desactivarlo."),
@@ -214,6 +214,7 @@ pub static ROWS: &[Row] = &[
     ("Kompyuterlarni o'chirish", "Shut computers down", "Выключить компьютеры", "Apagar los equipos"),
     ("Kompyuterlarni yoqish", "Turn computers on", "Включить компьютеры", "Encender los equipos"),
     ("Kompyuterlar ro'yxati", "Computer list", "Список компьютеров", "Lista de equipos"),
+    ("kompyuterlar", "computers", "компьютеры", "equipos"),
     ("O'qituvchi ochiq bo'lsa, belgilangan vaqtda o'zi bajaradi: masalan, har kuni 08:00 da kompyuterlarni yoqish, 13:00 da qulflash.", "While the teacher is open it does these by itself at the set time: for example turn computers on every day at 08:00, lock them at 13:00.", "Пока учитель открыта, она сама выполняет это в заданное время: например, включать компьютеры в 08:00, блокировать в 13:00.", "Mientras el programa del profesor esté abierto, lo hace solo a la hora indicada: por ejemplo, encender los equipos todos los días a las 08:00, bloquearlos a las 13:00."),
     ("Nomi, xonasi, IP, foydalanuvchi, tizim, versiya, holat.", "Name, room, IP, user, system, version, state.", "Имя, класс, IP, пользователь, система, версия, состояние.", "Nombre, aula, IP, usuario, sistema, versión, estado."),
     ("O'qituvchi rejimi — bosib administrator bo'lib kirish", "Teacher mode: click to sign in as administrator", "Режим учителя: нажмите, чтобы войти как администратор", "Modo profesor: haga clic para entrar como administrador"),
@@ -274,6 +275,8 @@ pub static ROWS: &[Row] = &[
     ("Fayllar, davomat, so'rov, test, taymer", "Files, attendance, polls, tests, timer", "Файлы, посещаемость, опросы, тесты, таймер", "Archivos, asistencia, encuestas, pruebas, temporizador"),
     ("Fayl yoki papka yuborish", "Send a file or folder", "Отправить файл или папку", "Enviar un archivo o una carpeta"),
     ("Foiz", "Percent", "Процент", "Porcentaje"),
+    ("fayl", "file", "файл", "archivo"),
+    ("faollik", "activity", "активность", "actividad"),
     ("Ha", "Yes", "Да", "Sí"),
     ("Hali ma'lumot yo'q", "No data yet", "Пока нет данных", "Aún no hay datos"),
     ("Ha / Yo'q", "Yes / No", "Да / Нет", "Sí / No"),
@@ -300,7 +303,7 @@ pub static ROWS: &[Row] = &[
     ("O'quvchi ekranining yuqori o'ng burchagida maqsad va qolgan vaqt ko'rinadi.", "The goal and the time left appear in the top right corner of the student's screen.", "Цель и оставшееся время видны в правом верхнем углу экрана ученика.", "El objetivo y el tiempo restante aparecen en la esquina superior derecha de la pantalla del alumno."),
     ("O'quvchiga \"Ofarin!\" xabari boradi", "The student gets a \"Well done!\" message", "Ученик получит сообщение «Молодец!»", "El alumno recibirá un mensaje de \"¡Muy bien!\""),
     ("O'quvchi kompyuterida Ish stolidagi Files papkasiga tushadi. Papka ichidagi hamma narsa bilan yuboriladi (jami 100 MB gacha).", "Lands in the Files folder on the Desktop of the student's computer. A folder is sent with everything in it (up to 100 MB in total).", "Попадает в папку Files внутри VIMORA на компьютере ученика. Папка отправляется со всем содержимым (до 100 МБ).", "Llega a la carpeta Files del escritorio del equipo del alumno. La carpeta se envía con todo su contenido (hasta 100 MB en total)."),
-    ("O'quvchilar ishini Hujjatlar → Topshiriq papkasiga saqlaydi. \"Yig'ish\" bosilganda hammasi sizning Hujjatlar/Vimora/Topshiriqlar papkangizga kompyuter nomi bilan tushadi.", "Students save their work in Documents → Topshiriq. \"Collect\" brings everything into your Documents/VIMORA/Topshiriqlar, one folder per computer.", "Ученики сохраняют работы в Документы → Topshiriq. «Собрать» переносит всё в ваши Документы/VIMORA/Topshiriqlar, по папке на компьютер.", "Los alumnos guardan su trabajo en Documentos → Topshiriq. Al pulsar \"Recoger\", todo llega a su carpeta Documentos/VIMORA/Topshiriqlar, con el nombre de cada equipo."),
+    ("O'quvchilar ishini Hujjatlar → Topshiriq papkasiga saqlaydi. \"Yig'ish\" bosilganda hammasi sizning Hujjatlar/Vimora/Topshiriqlar papkangizga kompyuter nomi bilan tushadi.", "Students save their work in Documents → Assignments. \"Collect\" brings everything into your Documents/VIMORA/Assignments, one folder per computer.", "Ученики сохраняют работы в Документы → Задания. «Собрать» переносит всё в ваши Документы/VIMORA/Задания, по папке на компьютер.", "Los alumnos guardan su trabajo en Documentos → Tareas. Al pulsar \"Recoger\", todo llega a su carpeta Documentos/VIMORA/Tareas, con el nombre de cada equipo."),
     ("O'rin", "Place", "Место", "Lugar"),
     ("O'rtacha", "So-so", "Средне", "Regular"),
     ("Papka", "Folder", "Папка", "Carpeta"),
@@ -327,6 +330,7 @@ pub static ROWS: &[Row] = &[
     ("To'g'ri javob deb belgilash", "Mark as the right answer", "Отметить как правильный", "Marcar como respuesta correcta"),
     ("{top}: {n} ta fayl yuborildi", "{top}: {n} files sent", "{top}: отправлено файлов: {n}", "{top}: {n} archivos enviados"),
     ("Topshirdi · {n} ta fayl", "Handed in · {n} files", "Сдал · файлов: {n}", "Entregado · {n} archivos"),
+    ("Topshiriqlar", "Assignments", "Задания", "Tareas"),
     ("Topshiriqlarni yig'ish", "Collect assignments", "Собрать задания", "Recoger tareas"),
     ("Topshiriqlar yig'ilmoqda", "Collecting assignments", "Сбор заданий", "Recogiendo tareas"),
     ("Topshiriqni saqlab bo'lmadi: {e}", "Could not save the assignment: {e}", "Не удалось сохранить задание: {e}", "No se pudo guardar la tarea: {e}"),
@@ -1124,7 +1128,8 @@ mod tests {
     }
 
     /// Example paths are prose too: Uzbek folder and file names must not leak into Spanish.
-    /// Physical product folders such as Topshiriq, Topshiriqlar and Files are deliberately absent.
+    /// The assignment/report folders follow the program's language; product names such as Files
+    /// stay the same in every language.
     #[test]
     fn spanish_examples_have_no_uzbek_markers() {
         const MARKERS: &[&str] = &[

@@ -14,6 +14,8 @@ pub(crate) fn at(lang: &str, key: &'static str) -> &'static str {
         "message_sent" => MessageSent,
         "got_it" => GotIt,
         "from_teacher" => FromTeacher,
+        "message.title" => MessageTitle,
+        "assignment_folder" => AssignmentFolder,
         "search_blocked" => SearchBlocked,
         "search_blocked_body" => SearchBlockedBody,
         "watching" => Watching,
@@ -42,6 +44,8 @@ pub(crate) fn at(lang: &str, key: &'static str) -> &'static str {
             MessageSent => "Сообщение отправлено",
             GotIt => "Понятно",
             FromTeacher => "От учителя",
+            MessageTitle => "VIMORA — сообщение",
+            AssignmentFolder => "Задания",
             SearchBlocked => "Поиск запрещён",
             SearchBlockedBody => {
                 "Нельзя искать слово {} — страница закрывается, а учитель получает уведомление."
@@ -69,6 +73,8 @@ pub(crate) fn at(lang: &str, key: &'static str) -> &'static str {
             MessageSent => "Message sent",
             GotIt => "Got it",
             FromTeacher => "From your teacher",
+            MessageTitle => "VIMORA — message",
+            AssignmentFolder => "Assignments",
             SearchBlocked => "Search blocked",
             SearchBlockedBody => {
                 "You cannot search for {} — the page will close and your teacher will be notified."
@@ -96,6 +102,8 @@ pub(crate) fn at(lang: &str, key: &'static str) -> &'static str {
             MessageSent => "Mensaje enviado",
             GotIt => "Entendido",
             FromTeacher => "Del profesor",
+            MessageTitle => "VIMORA — mensaje",
+            AssignmentFolder => "Tareas",
             SearchBlocked => "Búsqueda bloqueada",
             SearchBlockedBody => {
                 "No se puede buscar {}: la página se cerrará y se avisará al profesor."
@@ -123,6 +131,8 @@ pub(crate) fn at(lang: &str, key: &'static str) -> &'static str {
             MessageSent => "Xabar yuborildi",
             GotIt => "Tushundim",
             FromTeacher => "O'qituvchidan",
+            MessageTitle => "VIMORA — xabar",
+            AssignmentFolder => "Topshiriq",
             SearchBlocked => "Qidiruv taqiqlangan",
             SearchBlockedBody => {
                 "{} so‘zi bilan qidirish mumkin emas — sahifa yopiladi va o‘qituvchiga xabar beriladi."
@@ -154,6 +164,8 @@ enum Key {
     MessageSent,
     GotIt,
     FromTeacher,
+    MessageTitle,
+    AssignmentFolder,
     SearchBlocked,
     SearchBlockedBody,
     Watching,
@@ -184,6 +196,8 @@ mod tests {
         "message_sent",
         "got_it",
         "from_teacher",
+        "message.title",
+        "assignment_folder",
         "search_blocked",
         "search_blocked_body",
         "watching",
@@ -224,6 +238,8 @@ mod tests {
         assert_eq!(at("es", "message_sent"), "Mensaje enviado");
         assert_eq!(at("es", "got_it"), "Entendido");
         assert_eq!(at("es", "from_teacher"), "Del profesor");
+        assert_eq!(at("es", "message.title"), "VIMORA — mensaje");
+        assert_eq!(at("es", "assignment_folder"), "Tareas");
         assert_eq!(at("es", "search_blocked"), "Búsqueda bloqueada");
         assert_eq!(
             at("es", "watching"),

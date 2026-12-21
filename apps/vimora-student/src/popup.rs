@@ -9,9 +9,10 @@ use vimora_ui::{icons, ThemeMode};
 
 pub fn run(title: &str, text: &str, reply: bool) -> anyhow::Result<()> {
     let (title, text) = (title.to_string(), text.to_string());
+    let lang = crate::layout::language();
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("VIMORA — mensaje")
+            .with_title(crate::i18n::at(lang, "message.title"))
             .with_icon(crate::smallwin::icon())
             .with_inner_size([460.0, if reply { 300.0 } else { 240.0 }])
             .with_resizable(false)
@@ -37,6 +38,7 @@ pub fn run(title: &str, text: &str, reply: bool) -> anyhow::Result<()> {
                 reply,
                 draft: String::new(),
                 sent: 0,
+                lang,
             }))
         }),
     )
@@ -49,6 +51,7 @@ struct Popup {
     reply: bool,
     draft: String,
     sent: usize,
+    lang: &'static str,
 }
 
 impl Popup {
@@ -78,12 +81,19 @@ impl eframe::App for Popup {
                     ui.horizontal(|ui| {
                         let edit = ui.add(
                             egui::TextEdit::singleline(&mut self.draft)
-                                .hint_text("Escriba respuesta…")
+                                .hint_text(crate::i18n::at(self.lang, "reply_placeholder"))
                                 .desired_width(ui.available_width() - 132.0),
                         );
                         let enter =
                             edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                        if vimora_ui::primary_button(ui, icons::SEND, "Enviar").clicked() || enter {
+                        if vimora_ui::primary_button(
+                            ui,
+                            icons::SEND,
+                            crate::i18n::at(self.lang, "send"),
+                        )
+                        .clicked()
+                            || enter
+                        {
                             self.send();
                             edit.request_focus();
                         }
@@ -94,14 +104,18 @@ impl eframe::App for Popup {
                     if self.sent > 0 {
                         ui.label(vimora_ui::muted(
                             ui,
-                            format!("{} Mensaje enviado", icons::CHECK_CHECK),
+                            format!(
+                                "{} {}",
+                                icons::CHECK_CHECK,
+                                crate::i18n::at(self.lang, "message_sent")
+                            ),
                         ));
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if vimora_ui::button(
                             ui,
                             Some(icons::CHECK),
-                            "Entendido",
+                            crate::i18n::at(self.lang, "got_it"),
                             vimora_ui::Kind::Outline,
                         )
                         .clicked()
@@ -122,7 +136,10 @@ impl eframe::App for Popup {
                                 .size(17.0)
                                 .family(vimora_ui::bold()),
                         );
-                        ui.label(vimora_ui::muted(ui, "Del profesor"));
+                        ui.label(vimora_ui::muted(
+                            ui,
+                            crate::i18n::at(self.lang, "from_teacher"),
+                        ));
                     });
                 });
                 ui.add_space(10.0);

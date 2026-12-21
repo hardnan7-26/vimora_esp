@@ -586,12 +586,14 @@ pub fn open_received(name: &str) -> Result<String> {
     ))
 }
 
-/// The student's assignment folder: Documents/Topshiriq (created when missing).
+/// The student's assignment folder: Documents/<assignments> (created when missing).
+/// The folder follows the PC's language, so the teacher's Spanish instructions match it.
 pub fn assignment_dir() -> PathBuf {
+    let name = crate::i18n::at(crate::layout::language(), "assignment_folder");
     let d = dirs::document_dir()
         .or_else(dirs::home_dir)
         .unwrap_or_else(std::env::temp_dir)
-        .join("Topshiriq");
+        .join(name);
     let _ = std::fs::create_dir_all(&d);
     d
 }

@@ -873,10 +873,18 @@ async fn session(
     let mut net_misses = 0u32;
     let result: Result<()> = async {
         loop {
-            let read = loop {
+            // The read must NOT be cancelled by the address check: `read_msg` is not
+            // cancel-safe, so dropping it mid-frame leaves the stream out of sync (a live
+            // screen is a nearly continuous stream, so this killed the session within
+            // seconds of opening the viewer). Keep the read alive across ticks.
+            let mut read = std::pin::pin!(read_msg::<_, StudentMsg>(&mut rd));
+            let mut kicked = std::pin::pin!(kick.notified());
+            let mut timed_out = std::pin::pin!(tokio::time::sleep(Duration::from_secs(15)));
+            let read: Result<StudentMsg> = loop {
                 tokio::select! {
-                    r = tokio::time::timeout(Duration::from_secs(15), read_msg(&mut rd)) => break r?,
-                    _ = kick.notified() => return Ok(()), // replaced by a newer session
+                    r = &mut read => break r,
+                    _ = &mut kicked => return Ok(()), // replaced by a newer session
+                    _ = &mut timed_out => bail!("the student timed out"),
                     // This computer's address is gone (another network): the session is dead.
                     _ = net_tick.tick() => {
                         if local_ip.is_some_and(|ip| !vimora_core::net::local_ip_exists(ip)) {
@@ -1424,7 +1432,7 @@ fn to_clipboard(label: &str, data: ClipData) -> anyhow::Result<String> {
                 let name = std::path::Path::new(name)
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| "fayl".into());
+                    .unwrap_or_else(|| tr("fayl").into());
                 let path = dir.join(name);
                 std::fs::write(&path, bytes)?;
                 paths.push(path);
@@ -1435,13 +1443,14 @@ fn to_clipboard(label: &str, data: ClipData) -> anyhow::Result<String> {
     })
 }
 
-/// Documents/Vimora/Topshiriqlar/<day>: where collected assignments go (one folder per PC).
+/// Documents/Vimora/<assignments>/<day>: where collected assignments go (one folder per PC).
+/// The folder name follows the teacher program's language.
 pub fn collected_root() -> std::path::PathBuf {
     dirs::document_dir()
         .or_else(dirs::home_dir)
         .unwrap_or_else(std::env::temp_dir)
         .join("Vimora")
-        .join("Topshiriqlar")
+        .join(tr("Topshiriqlar"))
         .join(chrono::Local::now().format("%Y-%m-%d").to_string())
 }
 

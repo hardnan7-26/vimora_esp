@@ -235,7 +235,7 @@ pub async fn run(cfg: Config) -> Result<()> {
     crate::desktop::restore();
     restore_lock(&state);
     restore_apps(&state);
-    // The folder students save their work into ("Topshiriq"), ready before it is collected.
+    // The folder students save their work into (language-dependent name), ready before it is collected.
     let _ = system::assignment_dir();
     tray::start(state.clone());
     probe_ui().await;

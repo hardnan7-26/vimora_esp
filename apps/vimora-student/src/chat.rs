@@ -105,6 +105,7 @@ pub fn run() -> anyhow::Result<()> {
                 touched: false,
                 read: 0,
                 scroll_down: true,
+                lang: crate::layout::language(),
             }))
         }),
     )
@@ -162,6 +163,7 @@ struct ChatApp {
     read: usize,
     /// Jump to the newest message on the next frame.
     scroll_down: bool,
+    lang: &'static str,
 }
 
 impl ChatApp {
@@ -507,7 +509,7 @@ impl ChatApp {
         ui.painter().text(
             egui::pos2(head.left() + 42.0, head.center().y),
             egui::Align2::LEFT_CENTER,
-            "O'qituvchi",
+            crate::i18n::at(self.lang, "teacher"),
             egui::FontId::new(15.0, vimora_ui::bold()),
             p.strong,
         );
@@ -611,7 +613,7 @@ impl ChatApp {
                 .id(egui::Id::new("chat-input"))
                 .frame(false)
                 .margin(egui::vec2(0.0, 0.0))
-                .hint_text("Escriba respuesta…")
+                .hint_text(crate::i18n::at(self.lang, "reply_placeholder"))
                 .desired_rows(1)
                 .vertical_align(egui::Align::Center)
                 .desired_width(field.width())

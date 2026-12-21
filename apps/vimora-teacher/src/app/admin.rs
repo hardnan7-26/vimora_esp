@@ -100,7 +100,7 @@ impl TeacherApp {
         self.hub.lock().unwrap().log(Level::Info, what);
     }
 
-    /// Computers as CSV (Documents/Vimora/Hisobotlar).
+    /// Computers as CSV (Documents/Vimora/<reports folder>, in the program's language).
     pub(super) fn export_computers(&mut self, all: &[View]) {
         let mut out = format!(
             "{};{};{};{};{};{};{}\n",
@@ -124,7 +124,7 @@ impl TeacherApp {
                 if v.online { tr("Onlayn") } else { tr("Oflayn") }
             );
         }
-        self.write_report("kompyuterlar", out);
+        self.write_report(tr("kompyuterlar"), out);
     }
 
     /// The activity log as CSV.
@@ -133,7 +133,7 @@ impl TeacherApp {
         for e in &self.hub.lock().unwrap().log {
             out += &format!("{};{}\n", e.time, e.text.replace(['\n', ';'], " "));
         }
-        self.write_report("faollik", out);
+        self.write_report(tr("faollik"), out);
     }
 
     fn write_report(&mut self, name: &str, text: String) {
@@ -141,7 +141,7 @@ impl TeacherApp {
             .or_else(dirs::home_dir)
             .unwrap_or_else(std::env::temp_dir)
             .join("Vimora")
-            .join("Hisobotlar");
+            .join(tr("Hisobotlar"));
         let path = dir.join(format!(
             "{name}-{}.csv",
             chrono::Local::now().format("%Y%m%d-%H%M")

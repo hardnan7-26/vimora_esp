@@ -177,3 +177,50 @@ mod bcast_tests {
         assert_eq!(t[0], std::net::Ipv4Addr::BROADCAST);
     }
 }
+
+/// Regression for the remote desktop closing right after it opened: the teacher and student
+/// session loops used to drop the `read_msg` future on every ticker tick (`tokio::select!`
+/// around `timeout(read_msg)`), which is not cancel-safe. A frame cut mid-read left the
+/// length-prefixed stream out of sync and the next read failed, killing the session. The
+/// loops now pin one read future across ticks; this test holds the framing to that rule.
+#[cfg(test)]
+mod cancel_safety_tests {
+    use super::*;
+    use std::time::Duration;
+    use tokio::io::duplex;
+    use tokio::time::interval;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_ticker_between_ticks_does_not_desync_the_stream() {
+        let (mut tx, mut rx) = duplex(32);
+        let payload: Vec<u8> = (0u8..=255).cycle().take(2048).collect();
+        let raw = encode(&payload).unwrap();
+        let frames = 4usize;
+        let writer = tokio::spawn(async move {
+            for _ in 0..frames {
+                for chunk in raw.chunks(16) {
+                    tx.write_all(chunk).await.unwrap();
+                    tokio::time::sleep(Duration::from_micros(250)).await;
+                }
+            }
+        });
+
+        // Far faster than any real session ticker, so every frame spans several ticks.
+        let mut tick = interval(Duration::from_micros(100));
+        for i in 0..frames {
+            // The fix: one read future, pinned outside the ticker's `select!`.
+            let mut read = std::pin::pin!(read_msg::<_, Vec<u8>>(&mut rx));
+            let got = loop {
+                tokio::select! {
+                    r = &mut read => break r,
+                    _ = tick.tick() => {}
+                }
+            };
+            assert_eq!(
+                got.unwrap_or_else(|e| panic!("frame {i}: stream desynced after a tick: {e:#}")),
+                payload
+            );
+        }
+        writer.await.unwrap();
+    }
+}

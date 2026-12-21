@@ -64,6 +64,8 @@ struct Shared {
     frame_dirty: bool,
     /// Asked to leave: fading out since then.
     closing: Option<std::time::Instant>,
+    /// PC language, read once (Windows registry lookup is not free).
+    lang: &'static str,
 }
 
 pub fn run() -> anyhow::Result<()> {
@@ -78,6 +80,7 @@ pub fn run() -> anyhow::Result<()> {
         frame: None,
         frame_dirty: false,
         closing: None,
+        lang: language(),
     }));
 
     // Windows: a desktop of its own — nothing to Alt+Tab or Start-menu to (see `desktop`).
@@ -384,7 +387,7 @@ impl eframe::App for OverlayApp {
             ctx.request_repaint_after(Duration::from_millis(16));
         }
         self.handle_code_input(ctx);
-        let mode = {
+        let (mode, lang) = {
             let mut s = self.shared.lock().unwrap();
             if s.frame_dirty {
                 s.frame_dirty = false;
@@ -398,7 +401,7 @@ impl eframe::App for OverlayApp {
                     }
                 }
             }
-            s.mode.clone()
+            (s.mode.clone(), s.lang)
         };
 
         let p = vimora_ui::DARK;
@@ -428,7 +431,7 @@ impl eframe::App for OverlayApp {
                 egui::CentralPanel::default()
                     .frame(egui::Frame::none().fill(p.bg))
                     .show(ctx, |ui| {
-                        lock_screen(ui, &title, &message, &view);
+                        lock_screen(ui, &title, &message, &view, lang);
                     });
                 if animated {
                     ctx.request_repaint_after(Duration::from_millis(33));
@@ -456,8 +459,9 @@ impl eframe::App for OverlayApp {
                             ui.centered_and_justified(|ui| {
                                 ui.label(
                                     egui::RichText::new(format!(
-                                        "{}  O'qituvchi ekrani yuklanmoqda…",
-                                        icons::CAST
+                                        "{}  {}",
+                                        icons::CAST,
+                                        at(lang, "teacher_loading")
                                     ))
                                     .size(22.0)
                                     .color(p.muted),
@@ -492,7 +496,7 @@ struct LockView {
 }
 
 #[cfg_attr(windows, allow(dead_code))]
-fn lock_screen(ui: &mut egui::Ui, title: &str, message: &str, v: &LockView) {
+fn lock_screen(ui: &mut egui::Ui, title: &str, message: &str, v: &LockView, lang: &str) {
     use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Rounding, Stroke};
     let p = vimora_ui::DARK;
     let text_font = FontId::proportional;
@@ -654,14 +658,21 @@ fn lock_screen(ui: &mut egui::Ui, title: &str, message: &str, v: &LockView) {
             }
         }
         let status = if v.unlocked {
-            Some(("Ochildi", p.success))
+            Some((at(lang, "unlocked"), p.success))
         } else if let Some(s) = v.blocked_secs {
-            return_blocked(painter, rect.center().x, y + cell.y + 26.0, s, p.danger);
+            return_blocked(
+                painter,
+                rect.center().x,
+                y + cell.y + 26.0,
+                s,
+                p.danger,
+                lang,
+            );
             None
         } else if wrong {
-            Some(("Kod noto'g'ri", p.danger))
+            Some((at(lang, "wrong_code"), p.danger))
         } else {
-            Some(("Ochish kodini kiriting", p.faint))
+            Some((at(lang, "enter_code"), p.faint))
         };
         if let Some((t, col)) = status {
             painter.text(
@@ -693,11 +704,18 @@ fn lock_screen(ui: &mut egui::Ui, title: &str, message: &str, v: &LockView) {
 }
 
 #[cfg_attr(windows, allow(dead_code))]
-fn return_blocked(painter: &egui::Painter, x: f32, y: f32, secs: u64, col: egui::Color32) {
+fn return_blocked(
+    painter: &egui::Painter,
+    x: f32,
+    y: f32,
+    secs: u64,
+    col: egui::Color32,
+    lang: &str,
+) {
     painter.text(
         egui::pos2(x, y),
         egui::Align2::CENTER_CENTER,
-        format!("Juda ko'p urinish. {secs} soniyadan keyin qayta urining"),
+        at(lang, "too_many_attempts").replacen("{}", &secs.to_string(), 1),
         egui::FontId::new(13.0, vimora_ui::mono()),
         col,
     );

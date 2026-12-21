@@ -1,5 +1,5 @@
 //! A small pill at the top of the student's screen while the teacher watches it live
-//! ("O'qituvchi ekraningizni ko'rmoqda"). It never takes focus and lets clicks through.
+//! ("Your teacher is watching your screen"). It never takes focus and lets clicks through.
 
 use eframe::egui;
 use vimora_ui::ThemeMode;
@@ -30,7 +30,10 @@ pub fn run() -> anyhow::Result<()> {
         Box::new(|cc| {
             vimora_ui::install_fonts(&cc.egui_ctx);
             vimora_ui::apply_theme(&cc.egui_ctx, ThemeMode::Dark);
-            Ok(Box::new(Pill { placed: false }))
+            Ok(Box::new(Pill {
+                placed: false,
+                lang: crate::layout::language(),
+            }))
         }),
     )
     .map_err(|e| anyhow::anyhow!("watched: {e}"))
@@ -38,6 +41,7 @@ pub fn run() -> anyhow::Result<()> {
 
 struct Pill {
     placed: bool,
+    lang: &'static str,
 }
 
 impl eframe::App for Pill {
@@ -77,7 +81,7 @@ impl eframe::App for Pill {
                 ui.painter().text(
                     egui::pos2(r.left() + 30.0, r.center().y),
                     egui::Align2::LEFT_CENTER,
-                    "El profesor observa su pantalla",
+                    crate::i18n::at(self.lang, "watching"),
                     egui::FontId::proportional(13.0),
                     egui::Color32::WHITE,
                 );

@@ -293,12 +293,17 @@ pub(super) async fn session(
             let msg: TeacherMsg = match if let Some(m) = carry.take() {
                 Ok(m)
             } else {
-                loop {
+                // The read must NOT be cancelled by the address check: `read_msg` is not
+                // cancel-safe, so dropping it mid-frame leaves the stream out of sync. Keep
+                // one read future alive across ticks; only the deadline may cut it short.
+                let mut fut = std::pin::pin!(read_msg::<_, TeacherMsg>(&mut rd));
+                let mut goodbye = std::pin::pin!(goodbye.notified());
+                let mut timed_out = std::pin::pin!(tokio::time::sleep(Duration::from_secs(15)));
+                let read: Result<TeacherMsg> = loop {
                     tokio::select! {
-                        r = tokio::time::timeout(Duration::from_secs(15), read_msg(&mut rd)) => {
-                            break r.context("teacher timed out")?;
-                        }
-                        _ = goodbye.notified() => bail!("o'qituvchidan ajratildi"),
+                        r = &mut fut => break r.context("teacher timed out"),
+                        _ = &mut goodbye => bail!("o'qituvchidan ajratildi"),
+                        _ = &mut timed_out => bail!("teacher timed out"),
                         // The network changed under the session: it is dead, start looking again.
                         _ = net_tick.tick() => {
                             if local_ip.is_some_and(|ip| !vimora_core::net::local_ip_exists(ip)) {
@@ -311,7 +316,8 @@ pub(super) async fn session(
                             }
                         }
                     }
-                }
+                };
+                read
             } {
                 Ok(m) => m,
                 // A newer teacher's message this agent doesn't know: skip it.

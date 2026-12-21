@@ -62,11 +62,12 @@ const POLL_W: f32 = 380.0;
 pub fn run_poll() -> anyhow::Result<()> {
     let (first, rx) = stdin_lines();
     let input: PollIn = serde_json::from_str(first.trim())?;
+    let lang = crate::layout::language();
     // A drawer on the right edge, like the chat: no title bar, always on top, and it stays until
     // the question is answered (it has no close button). Hidden until it sits on the edge.
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("VIMORA — pregunta")
+            .with_title(crate::i18n::at(lang, "question.title"))
             .with_icon(crate::smallwin::icon())
             .with_decorations(false)
             .with_always_on_top()
@@ -87,6 +88,7 @@ pub fn run_poll() -> anyhow::Result<()> {
                 text: String::new(),
                 rx,
                 placed: false,
+                lang,
             }))
         }),
     )
@@ -98,6 +100,7 @@ struct Poll {
     text: String,
     rx: mpsc::Receiver<String>,
     placed: bool,
+    lang: &'static str,
 }
 
 impl Poll {
@@ -154,7 +157,7 @@ impl eframe::App for Poll {
                             .color(p.accent),
                     );
                     ui.label(
-                        RichText::new("PREGUNTA")
+                        RichText::new(crate::i18n::at(self.lang, "question"))
                             .family(vimora_ui::mono_bold())
                             .size(12.0)
                             .color(p.muted),
@@ -171,13 +174,19 @@ impl eframe::App for Poll {
                 if self.input.options.is_empty() {
                     ui.add(
                         vimora_ui::text_area(&mut self.text)
-                            .hint_text("Escriba respuesta…")
+                            .hint_text(crate::i18n::at(self.lang, "reply_placeholder"))
                             .desired_rows(5)
                             .desired_width(f32::INFINITY),
                     );
                     ui.add_space(12.0);
                     ui.add_enabled_ui(!self.text.trim().is_empty(), |ui| {
-                        if vimora_ui::primary_button(ui, icons::SEND, "Enviar").clicked() {
+                        if vimora_ui::primary_button(
+                            ui,
+                            icons::SEND,
+                            crate::i18n::at(self.lang, "send"),
+                        )
+                        .clicked()
+                        {
                             answer = Some(PollOut {
                                 choice: None,
                                 text: self.text.trim().to_string(),
@@ -333,6 +342,7 @@ impl eframe::App for Banner {
 pub fn run_test() -> anyhow::Result<()> {
     let (first, rx) = stdin_lines();
     let def: TestDef = serde_json::from_str(first.trim())?;
+    let lang = crate::layout::language();
     // The student's own order of questions and options (the answers keep the teacher's order).
     let mut order: Vec<usize> = (0..def.questions.len()).collect();
     let mut opt_order: Vec<Vec<usize>> = def
@@ -360,7 +370,7 @@ pub fn run_test() -> anyhow::Result<()> {
     let n = def.questions.len();
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("VIMORA — test")
+            .with_title(crate::i18n::at(lang, "test.title"))
             .with_icon(crate::smallwin::icon())
             .with_fullscreen(true)
             .with_always_on_top()
@@ -383,6 +393,7 @@ pub fn run_test() -> anyhow::Result<()> {
                 page: 0,
                 rx,
                 last_focus: Instant::now(),
+                lang,
             }))
         }),
     )
@@ -400,6 +411,7 @@ struct Test {
     page: usize,
     rx: mpsc::Receiver<String>,
     last_focus: Instant,
+    lang: &'static str,
 }
 
 impl Test {
@@ -499,7 +511,7 @@ impl eframe::App for Test {
                 if q.options.is_empty() {
                     ui.add(
                         vimora_ui::text_area(&mut self.text[qi])
-                            .hint_text("Escriba respuesta…")
+                            .hint_text(crate::i18n::at(self.lang, "reply_placeholder"))
                             .desired_rows(4)
                             .desired_width(f32::INFINITY),
                     );
@@ -535,7 +547,7 @@ impl eframe::App for Test {
                         && vimora_ui::button(
                             ui,
                             Some(icons::CHEVRON_LEFT),
-                            "Oldingi",
+                            crate::i18n::at(self.lang, "previous"),
                             vimora_ui::Kind::Outline,
                         )
                         .clicked()
@@ -544,13 +556,21 @@ impl eframe::App for Test {
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if self.page + 1 < n {
-                            if vimora_ui::primary_button(ui, icons::CHEVRON_RIGHT, "Keyingi")
-                                .clicked()
+                            if vimora_ui::primary_button(
+                                ui,
+                                icons::CHEVRON_RIGHT,
+                                crate::i18n::at(self.lang, "next"),
+                            )
+                            .clicked()
                             {
                                 self.page += 1;
                             }
-                        } else if vimora_ui::primary_button(ui, icons::CHECK, "Topshirish")
-                            .clicked()
+                        } else if vimora_ui::primary_button(
+                            ui,
+                            icons::CHECK,
+                            crate::i18n::at(self.lang, "submit"),
+                        )
+                        .clicked()
                         {
                             submit = true;
                         }

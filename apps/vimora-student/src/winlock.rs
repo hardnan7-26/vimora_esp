@@ -326,7 +326,10 @@ unsafe fn paint(hwnd: HWND, st: &mut State) {
     let old_bmp = SelectObject(dc, bmp as HGDIOBJ);
     SetBkMode(dc, TRANSPARENT as _);
 
-    let mode = st.shared.lock().unwrap().mode.clone();
+    let (mode, lang) = {
+        let sh = st.shared.lock().unwrap();
+        (sh.mode.clone(), sh.lang)
+    };
     match mode {
         Mode::Show => {
             fill(dc, rc, egui::Color32::BLACK);
@@ -360,7 +363,7 @@ unsafe fn paint(hwnd: HWND, st: &mut State) {
                 let f = font(26.0 * s, false, "Mona Sans");
                 text(
                     dc,
-                    "O'qituvchi ekrani yuklanmoqda…",
+                    crate::i18n::at(lang, "teacher_loading"),
                     f,
                     p.muted,
                     rc,
@@ -568,19 +571,20 @@ unsafe fn paint(hwnd: HWND, st: &mut State) {
                     }
                 }
                 let (msg, col) = if unlocked {
-                    ("Ochildi".to_string(), p.success)
+                    (crate::i18n::at(lang, "unlocked").to_string(), p.success)
                 } else if let Some(left) = blocked {
                     (
-                        format!(
-                            "Juda ko'p urinish. {} soniyadan keyin qayta urining",
-                            left.as_secs() + 1
+                        crate::i18n::at(lang, "too_many_attempts").replacen(
+                            "{}",
+                            &(left.as_secs() + 1).to_string(),
+                            1,
                         ),
                         p.danger,
                     )
                 } else if wrong {
-                    ("Kod noto'g'ri".to_string(), p.danger)
+                    (crate::i18n::at(lang, "wrong_code").to_string(), p.danger)
                 } else {
-                    ("Ochish kodini kiriting".to_string(), p.faint)
+                    (crate::i18n::at(lang, "enter_code").to_string(), p.faint)
                 };
                 let f = font(14.0 * s, false, "Geist Mono");
                 let top = y + cell + (14.0 * s) as i32;
