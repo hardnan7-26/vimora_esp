@@ -323,11 +323,9 @@ pub(super) fn keyword_watch(ctx: Ctx) {
             info!("blocked keyword \"{hit}\" in \"{}\" ({})", f.title, f.app);
             reported = Some((hit.clone(), Instant::now()));
             if let Some(tx) = ctx.uplink.lock().unwrap().as_ref() {
+                let title: String = f.title.chars().take(70).collect();
                 let _ = tx.try_send(StudentMsg::Alert {
-                    text: format!(
-                        "taqiqlangan so'z \"{hit}\" — {}",
-                        f.title.chars().take(70).collect::<String>()
-                    ),
+                    text: crate::msg::tf(crate::msg::lang(), "ag_keyword_blocked", &[&hit, &title]),
                 });
             }
         }

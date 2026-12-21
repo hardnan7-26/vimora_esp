@@ -156,26 +156,36 @@ impl NetControl {
         let browsers = set_browser_policies(&self.policy, &self.allow);
         flush_dns();
 
+        let lang = crate::msg::lang();
         let p = &self.policy;
         let mut parts = vec![];
         if !p.domains.is_empty() {
-            parts.push(format!("{} ta domen", p.domains.len()));
+            parts.push(crate::msg::tf(
+                lang,
+                "tool_net_domains",
+                &[&p.domains.len()],
+            ));
         }
         if !p.keywords.is_empty() {
-            parts.push(format!("{} ta kalit so'z", p.keywords.len()));
+            parts.push(crate::msg::tf(
+                lang,
+                "tool_net_keywords",
+                &[&p.keywords.len()],
+            ));
         }
         if p.safe_search {
             parts.push("SafeSearch".into());
         }
         let summary = if parts.is_empty() {
-            "NetControl o'chirildi".to_string()
+            crate::msg::t(lang, "tool_net_disabled").to_string()
         } else {
-            format!("NetControl: {}", parts.join(", "))
+            crate::msg::tf(lang, "tool_net_enabled", &[&parts.join(", ")])
         };
         match (hosts, browsers) {
             (Ok(()), _) => Ok(summary),
             (Err(e), Ok(n)) if n > 0 => {
-                Ok(format!("{summary} (faqat brauzer siyosati; hosts: {e:#})"))
+                let e = format!("{e:#}");
+                Ok(crate::msg::tf(lang, "tool_net_partial", &[&summary, &e]))
             }
             (Err(e), _) if !p.keywords.is_empty() && p.domains.is_empty() && !p.safe_search => {
                 let _ = e;
@@ -192,10 +202,11 @@ impl NetControl {
         allow.dedup();
         self.allow = allow;
         set_browser_policies(&self.policy, &self.allow)?;
+        let lang = crate::msg::lang();
         Ok(if self.allow.is_empty() {
-            "Saytlar: oq ro'yxat o'chirildi".into()
+            crate::msg::t(lang, "tool_net_allow_cleared").into()
         } else {
-            format!("Saytlar: faqat {} ta saytga ruxsat", self.allow.len())
+            crate::msg::tf(lang, "tool_net_allow_only", &[&self.allow.len()])
         })
     }
 
@@ -339,9 +350,10 @@ fn write_hosts(block: &str) -> Result<()> {
     }
     // Write in place (keeps the file's permissions/ACL that the installer granted).
     std::fs::write(&path, out).with_context(|| {
-        format!(
-            "{} ga yozib bo'lmadi (installer huquq bermagan?)",
-            path.display()
+        crate::msg::tf(
+            crate::msg::lang(),
+            "tool_net_hosts_write",
+            &[&path.display()],
         )
     })
 }

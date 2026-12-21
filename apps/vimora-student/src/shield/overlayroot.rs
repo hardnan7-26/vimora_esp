@@ -245,14 +245,19 @@ impl Backend for Overlayroot {
         Probe {
             state,
             usage,
-            note: (!installed()).then(|| "overlayroot paketi birinchi yoqishda o'rnatiladi".into()),
+            note: (!installed()).then(|| {
+                crate::msg::t(crate::msg::lang(), "shield_overlay_not_installed_note").into()
+            }),
         }
     }
 
     fn enable(&self, persistent: &[String]) -> Result<String> {
         if !installed() {
             if frozen_now() {
-                bail!("overlayroot o'rnatilmagan");
+                bail!(
+                    "{}",
+                    crate::msg::t(crate::msg::lang(), "shield_overlay_missing")
+                );
             }
             sh::run_ok(
                 "sh",
@@ -266,12 +271,12 @@ impl Backend for Overlayroot {
             let _ = std::fs::create_dir_all(real(f));
         }
         write_conf(true)?;
-        Ok("Shadow rejim yoqildi — qayta yuklash kerak".into())
+        Ok(crate::msg::t(crate::msg::lang(), "shield_shadow_enabled").into())
     }
 
     fn disable(&self) -> Result<String> {
         write_conf(false)?;
-        Ok("Shadow rejim o'chirildi — qayta yuklash kerak".into())
+        Ok(crate::msg::t(crate::msg::lang(), "shield_shadow_disabled").into())
     }
 
     fn commit_file(&self, path: &Path) -> Result<()> {
@@ -313,7 +318,10 @@ impl Backend for Overlayroot {
     fn set_persistent(&self, new: &[String], _old: &[String]) -> Result<String> {
         for f in new {
             if !f.starts_with('/') {
-                bail!("papka yo'li to'liq bo'lishi kerak: {f}");
+                bail!(
+                    "{}",
+                    crate::msg::tf(crate::msg::lang(), "shield_folder_absolute_required", &[f],)
+                );
             }
         }
         if frozen_now() {
@@ -328,7 +336,11 @@ impl Backend for Overlayroot {
                 std::fs::create_dir_all(f)?;
             }
         }
-        Ok(format!("{} ta papka doim saqlanadi", new.len()))
+        Ok(crate::msg::tf(
+            crate::msg::lang(),
+            "shield_folders_kept_count",
+            &[&new.len()],
+        ))
     }
 
     fn mount_persistent(&self, folders: &[String]) {

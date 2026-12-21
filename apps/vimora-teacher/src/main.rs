@@ -54,6 +54,9 @@ fn main() -> eframe::Result<()> {
     let cfg = config::load();
     vimora_ui::i18n::install(i18n_table::ROWS);
     vimora_ui::i18n::set_lang(cfg.language);
+    // The self-updater's messages ("no se pudo conectar con GitHub", ...) are shown in the
+    // interface language too.
+    vimora_update::set_lang(cfg.language.code());
     let check_updates = cfg.check_updates;
     let cfg = Arc::new(RwLock::new(cfg));
     let hub: net::SharedHub = Arc::new(Mutex::new(net::Hub::new(config::identity())));

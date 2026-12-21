@@ -2050,15 +2050,13 @@ pub(super) fn updates_form(
                                                         on: keep,
                                                     });
                                                 }
-                                                // The one being updated right now: a spinner.
-                                                // "Dasturlar yangilanmoqda: <id> (1/2) 0%": the id as a whole
-                                                // (one id can be part of another: Edge, Edge WebView2).
+                                                // The one being updated right now: a spinner. The
+                                                // student's progress string is localized, so match
+                                                // the app id followed by " (" (e.g. "Edge (") —
+                                                // language independent. "Edge (" is not inside
+                                                // "Edge WebView2 (".
                                                 let working = busy.is_some_and(|b| {
-                                                    b.strip_prefix("Dasturlar yangilanmoqda: ")
-                                                        .and_then(|r| r.split(" (").next())
-                                                        .is_some_and(|cur| {
-                                                            cur.trim().eq_ignore_ascii_case(&a.id)
-                                                        })
+                                                    b.contains(&format!("{} (", a.id))
                                                 });
                                                 if working {
                                                     ui.add(

@@ -6,10 +6,10 @@ use anyhow::Result;
 pub fn set(keyboard: bool, mouse: bool) -> Result<String> {
     imp::set(keyboard, mouse)?;
     Ok(match (keyboard, mouse) {
-        (false, false) => "klaviatura va sichqoncha ochildi".into(),
-        (true, true) => "klaviatura va sichqoncha bloklandi".into(),
-        (true, false) => "klaviatura bloklandi".into(),
-        (false, true) => "sichqoncha bloklandi".into(),
+        (false, false) => crate::msg::t(crate::msg::lang(), "tool_input_unblocked").into(),
+        (true, true) => crate::msg::t(crate::msg::lang(), "tool_input_blocked").into(),
+        (true, false) => crate::msg::t(crate::msg::lang(), "tool_input_kb_blocked").into(),
+        (false, true) => crate::msg::t(crate::msg::lang(), "tool_input_mouse_blocked").into(),
     })
 }
 
@@ -80,7 +80,10 @@ mod imp {
 mod imp {
     pub fn set(keyboard: bool, mouse: bool) -> anyhow::Result<()> {
         if keyboard || mouse {
-            anyhow::bail!("klaviatura/sichqonchani alohida bloklash hozircha faqat Windows'da");
+            anyhow::bail!(
+                "{}",
+                crate::msg::t(crate::msg::lang(), "tool_input_windows_only")
+            );
         }
         Ok(())
     }

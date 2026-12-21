@@ -183,21 +183,23 @@ pub fn collect() -> SecurityInfo {
 /// Service: start or stop a system service.
 pub fn service_control(name: &str, start: bool) -> anyhow::Result<String> {
     if name.is_empty() || name.contains([';', '&', '|', '"', '\'']) {
-        anyhow::bail!("noto'g'ri xizmat nomi");
+        anyhow::bail!(
+            "{}",
+            crate::msg::t(crate::msg::lang(), "tool_sec_bad_service")
+        );
     }
     #[cfg(windows)]
     let r = crate::sh::run_ok("sc.exe", &[if start { "start" } else { "stop" }, name]);
     #[cfg(not(windows))]
     let r = crate::sh::run_ok("systemctl", &[if start { "start" } else { "stop" }, name]);
+    let lang = crate::msg::lang();
     r.map(|_| {
-        format!(
-            "{name}: {}",
-            if start {
-                "ishga tushirildi"
-            } else {
-                "to'xtatildi"
-            }
-        )
+        let key = if start {
+            "tool_sec_svc_started"
+        } else {
+            "tool_sec_svc_stopped"
+        };
+        crate::msg::tf(lang, key, &[&name])
     })
 }
 
@@ -206,21 +208,22 @@ pub fn run_script(code: &str) -> anyhow::Result<String> {
     let (ok, out) = crate::sh::console(code)?;
     // As a console would print it (only the empty ends are cut); a very long output is
     // shortened with a note.
+    let lang = crate::msg::lang();
     let mut text: String = out.trim().chars().take(20_000).collect();
     if out.trim().chars().count() > 20_000 {
-        text.push_str("\n… (davomi qirqildi)");
+        text.push_str(crate::msg::t(lang, "tool_sec_truncated"));
     }
     if text.is_empty() {
         text = if ok {
-            "(bajarildi, natija bo'sh)".into()
+            crate::msg::t(lang, "tool_sec_done_empty").into()
         } else {
-            "(xato)".into()
+            crate::msg::t(lang, "tool_sec_error").into()
         };
     }
     if ok {
         Ok(text)
     } else {
-        anyhow::bail!(text)
+        anyhow::bail!("{}", text)
     }
 }
 

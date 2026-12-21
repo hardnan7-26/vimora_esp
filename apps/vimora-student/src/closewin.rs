@@ -71,7 +71,11 @@ pub fn close_all() -> Result<String> {
     unsafe {
         EnumWindows(Some(each), &mut closed as *mut usize as LPARAM);
     }
-    Ok(format!("{closed} ta oyna yopildi"))
+    Ok(crate::msg::tf(
+        crate::msg::lang(),
+        "tool_close_count",
+        &[&closed],
+    ))
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -110,10 +114,17 @@ pub fn close_all() -> Result<String> {
         closed += 1;
     }
     conn.flush()?;
-    Ok(format!("{closed} ta oyna yopildi"))
+    Ok(crate::msg::tf(
+        crate::msg::lang(),
+        "tool_close_count",
+        &[&closed],
+    ))
 }
 
 #[cfg(target_os = "macos")]
 pub fn close_all() -> Result<String> {
-    anyhow::bail!("bu tizimda ishlamaydi")
+    anyhow::bail!(
+        "{}",
+        crate::msg::t(crate::msg::lang(), "tool_close_unsupported")
+    )
 }

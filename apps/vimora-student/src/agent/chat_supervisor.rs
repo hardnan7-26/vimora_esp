@@ -30,8 +30,14 @@ fn spawn(ctx: &Ctx) -> Result<ChatProc> {
         cmd.env_remove("WAYLAND_DISPLAY");
     }
     let mut child = cmd.spawn()?;
-    let stdin = child.stdin.take().context("no stdin")?;
-    let stdout = child.stdout.take().context("no stdout")?;
+    let stdin = child
+        .stdin
+        .take()
+        .context(crate::msg::t(crate::msg::lang(), "ag_chat_no_stdin"))?;
+    let stdout = child
+        .stdout
+        .take()
+        .context(crate::msg::t(crate::msg::lang(), "ag_chat_no_stdout"))?;
     let uplink = ctx.uplink.clone();
     // Student replies → teacher.
     std::thread::spawn(move || {

@@ -63,7 +63,11 @@ fn spawn(
                         &up,
                         StudentMsg::CommandResult {
                             ok: false,
-                            message: format!("{what}: oyna ochilmadi"),
+                            message: crate::msg::tf(
+                                crate::msg::lang(),
+                                "ag_window_not_opened",
+                                &[&what],
+                            ),
                         },
                     );
                 }

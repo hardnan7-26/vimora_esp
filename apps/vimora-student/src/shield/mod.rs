@@ -312,7 +312,10 @@ impl Shield {
     /// Queues work for a commit cycle (runs unprotected after the next restart).
     pub fn queue(&self, task: Task) -> Result<String> {
         if !self.protected_now() {
-            bail!("Shadow rejim yoqilmagan — vazifani to'g'ridan-to'g'ri bajaring");
+            bail!(
+                "{}",
+                crate::msg::t(crate::msg::lang(), "shield_queue_unprotected")
+            );
         }
         self.backend.disable()?;
         self.update(|s| {
@@ -321,7 +324,7 @@ impl Shield {
             }
             s.cycle = true;
         });
-        Ok("Commit sikli: qayta yuklanganda himoyasiz bajariladi va Shadow yana yoqiladi".into())
+        Ok(crate::msg::t(crate::msg::lang(), "shield_queue_commit_cycle").into())
     }
 
     /// Writes changed files through the filter (no-op when unprotected).
@@ -393,7 +396,10 @@ impl Shield {
     /// The overlay's content (Linux). `None` when the platform cannot list it.
     pub fn changes(&self) -> Result<Option<Vec<ChangeInfo>>> {
         if !self.protected_now() {
-            bail!("Shadow hozir ishlamayapti — o'zgarishlar allaqachon doim saqlanmoqda");
+            bail!(
+                "{}",
+                crate::msg::t(crate::msg::lang(), "shield_changes_not_active")
+            );
         }
         Ok(self.backend.changes())
     }
@@ -412,15 +418,18 @@ impl Shield {
             }
         }
         if ok == 0 && !failed.is_empty() {
-            bail!("commit bajarilmadi — {}", failed[0]);
+            bail!(
+                "{}",
+                crate::msg::tf(crate::msg::lang(), "shield_commit_failed", &[&failed[0]])
+            );
         }
         Ok(if failed.is_empty() {
-            format!("Commit: {ok} ta o'zgarish Shadow ichiga qo'shildi")
+            crate::msg::tf(crate::msg::lang(), "shield_commit_added", &[&ok])
         } else {
-            format!(
-                "Commit: {ok} ta saqlandi, {} ta xato — {}",
-                failed.len(),
-                failed[0]
+            crate::msg::tf(
+                crate::msg::lang(),
+                "shield_commit_partial",
+                &[&ok, &failed.len(), &failed[0]],
             )
         })
     }
@@ -443,9 +452,9 @@ impl Shield {
         ENGINE.store(engine, std::sync::atomic::Ordering::Relaxed);
         self.update(|s| s.engine = engine);
         match engine {
-            1 => "Muzlatish usuli: Shadow Defender".into(),
-            2 => "Muzlatish usuli: UWF (Windows)".into(),
-            _ => "Muzlatish usuli: avtomatik".into(),
+            1 => crate::msg::t(crate::msg::lang(), "shield_engine_sd").into(),
+            2 => crate::msg::t(crate::msg::lang(), "shield_engine_uwf").into(),
+            _ => crate::msg::t(crate::msg::lang(), "shield_engine_auto").into(),
         }
     }
 
@@ -517,12 +526,29 @@ impl Shield {
                     s.cycle = false;
                     s.desired = Desired::On;
                 });
-                events.push((true, "Commit sikli tugadi — Shadow qayta yoqilmoqda".into()));
+                events.push((
+                    true,
+                    crate::msg::t(crate::msg::lang(), "shield_cycle_done").into(),
+                ));
                 if let Err(e) = crate::sh::restart_soon() {
-                    events.push((false, format!("qayta yuklab bo'lmadi: {e:#}")));
+                    events.push((
+                        false,
+                        crate::msg::tf(
+                            crate::msg::lang(),
+                            "shield_reboot_failed",
+                            &[&format!("{e:#}")],
+                        ),
+                    ));
                 }
             }
-            Err(e) => events.push((false, format!("Shadow ni qayta yoqib bo'lmadi: {e:#}"))),
+            Err(e) => events.push((
+                false,
+                crate::msg::tf(
+                    crate::msg::lang(),
+                    "shield_rearm_failed",
+                    &[&format!("{e:#}")],
+                ),
+            )),
         }
         events
     }
@@ -536,7 +562,7 @@ impl Shield {
                 self.update(|s| s.arm_boots = 0);
                 return vec![(
                     true,
-                    "Muzlatish yoqildi: endi qayta yuklanganda barcha o'zgarishlar o'chadi".into(),
+                    crate::msg::t(crate::msg::lang(), "shield_freeze_armed").into(),
                 )];
             }
             return vec![];
@@ -547,22 +573,36 @@ impl Shield {
         if tries >= 3 {
             return vec![(
                 false,
-                "Muzlatishni yoqib bo'lmadi: 3 marta qayta yuklandi, filtr ishga tushmadi".into(),
+                crate::msg::t(crate::msg::lang(), "shield_arm_failed").into(),
             )];
         }
         self.update(|s| s.arm_boots = tries + 1);
         let mut events = vec![];
         if state == FreezeState::Thawed {
             if let Err(e) = self.backend.enable(&self.store().persistent) {
-                return vec![(false, format!("Muzlatishni sozlab bo'lmadi: {e:#}"))];
+                return vec![(
+                    false,
+                    crate::msg::tf(
+                        crate::msg::lang(),
+                        "shield_arm_config_failed",
+                        &[&format!("{e:#}")],
+                    ),
+                )];
             }
         }
         events.push((
             true,
-            "Muzlatish sozlandi — kompyuter qayta yuklanmoqda".into(),
+            crate::msg::t(crate::msg::lang(), "shield_arm_configured").into(),
         ));
         if let Err(e) = crate::sh::restart_soon() {
-            events.push((false, format!("qayta yuklab bo'lmadi: {e:#}")));
+            events.push((
+                false,
+                crate::msg::tf(
+                    crate::msg::lang(),
+                    "shield_reboot_failed",
+                    &[&format!("{e:#}")],
+                ),
+            ));
         }
         events
     }
@@ -588,9 +628,16 @@ impl Shield {
             match self.backend.enable(&store.persistent) {
                 Ok(_) => events.push((
                     false,
-                    "Shadow himoyasi o'chirilgan edi — avtomatik qayta yoqildi".to_string(),
+                    crate::msg::t(crate::msg::lang(), "shield_healed").to_string(),
                 )),
-                Err(e) => events.push((false, format!("Shadow himoyasini tiklab bo'lmadi: {e:#}"))),
+                Err(e) => events.push((
+                    false,
+                    crate::msg::tf(
+                        crate::msg::lang(),
+                        "shield_heal_failed",
+                        &[&format!("{e:#}")],
+                    ),
+                )),
             }
         }
 
@@ -613,7 +660,8 @@ impl Shield {
                 self.keep_walk(Path::new(path), &mut done, &mut failed, &mut why);
             }
             if failed > 0 {
-                let msg = format!("Doim saqlanadigan: {failed} ta fayl saqlanmadi ({why})");
+                let msg =
+                    crate::msg::tf(crate::msg::lang(), "shield_kept_failed", &[&failed, &why]);
                 let mut last = self.kept_failure.lock().unwrap();
                 if *last != msg {
                     *last = msg.clone();
@@ -648,15 +696,16 @@ impl Shield {
             if level > 0 && due {
                 *last = Some((level, Instant::now()));
                 let what = if level == 2 {
-                    "deyarli to'ldi — kompyuterni qayta yuklang"
+                    crate::msg::t(crate::msg::lang(), "shield_capacity_almost_full")
                 } else {
-                    "to'lib bormoqda"
+                    crate::msg::t(crate::msg::lang(), "shield_capacity_filling")
                 };
                 events.push((
                     false,
-                    format!(
-                        "Shadow xotirasi {pct}% ({} / {} MB) {what}",
-                        u.used_mb, u.max_mb
+                    crate::msg::tf(
+                        crate::msg::lang(),
+                        "shield_capacity",
+                        &[&pct, &u.used_mb, &u.max_mb, &what],
                     ),
                 ));
             } else if level == 0 {

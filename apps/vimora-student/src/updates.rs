@@ -10,19 +10,18 @@ use vimora_core::{OsUpdateMode, UpdateItem, UpdatePolicy, UpdatesInfo};
 
 pub fn set_policy(p: UpdatePolicy) -> Result<String> {
     imp::set_policy(p)?;
+    let lang = crate::msg::lang();
     let os = match p.os {
-        OsUpdateMode::Auto => "avtomatik",
-        OsUpdateMode::Manual => "faqat o'qituvchidan",
-        OsUpdateMode::Disabled => "o'chirilgan",
+        OsUpdateMode::Auto => crate::msg::t(lang, "tool_upd_os_auto"),
+        OsUpdateMode::Manual => crate::msg::t(lang, "tool_upd_os_manual"),
+        OsUpdateMode::Disabled => crate::msg::t(lang, "tool_upd_os_off"),
     };
-    Ok(format!(
-        "Yangilanish siyosati: tizim — {os}, dasturlar — {}",
-        if p.apps_auto {
-            "avtomatik"
-        } else {
-            "o'qituvchidan"
-        }
-    ))
+    let apps = if p.apps_auto {
+        crate::msg::t(lang, "tool_upd_apps_auto")
+    } else {
+        crate::msg::t(lang, "tool_upd_apps_manual")
+    };
+    Ok(crate::msg::tf(lang, "tool_upd_policy", &[&os, &apps]))
 }
 
 /// How many applications have an update waiting (winget / snap).
@@ -47,7 +46,10 @@ pub fn install_ids(ids: &[String]) -> Result<String> {
         })
         .collect();
     if ids.is_empty() {
-        anyhow::bail!("yangilanish tanlanmagan");
+        anyhow::bail!(
+            "{}",
+            crate::msg::t(crate::msg::lang(), "tool_upd_none_selected")
+        );
     }
     imp::install_ids(&ids)
 }
@@ -244,7 +246,14 @@ foreach($u in $r.Updates){
         let (_, out) = sh::script(DETAILS)?;
         let info = super::parse_details(&out);
         if info.os_name.is_empty() {
-            anyhow::bail!("Windows Update javob bermadi: {}", sh::tail(&out, 2));
+            anyhow::bail!(
+                "{}",
+                crate::msg::tf(
+                    crate::msg::lang(),
+                    "tool_upd_win_no_response",
+                    &[&sh::tail(&out, 2)]
+                )
+            );
         }
         Ok(info)
     }
@@ -267,18 +276,40 @@ foreach($u in $r.Updates){
         );
         let (ok, out) = sh::script(&script)?;
         match count_after(&out, "INSTALLED ") {
-            Some(n) => Ok(format!("Windows: {n} ta yangilanish o'rnatildi")),
-            None if !ok => anyhow::bail!("Windows Update xatosi: {}", sh::tail(&out, 3)),
-            None => Ok("Windows: tayyor".into()),
+            Some(n) => Ok(crate::msg::tf(
+                crate::msg::lang(),
+                "tool_upd_win_installed",
+                &[&n],
+            )),
+            None if !ok => anyhow::bail!(
+                "{}",
+                crate::msg::tf(
+                    crate::msg::lang(),
+                    "tool_upd_win_error",
+                    &[&sh::tail(&out, 3)]
+                )
+            ),
+            None => Ok(crate::msg::t(crate::msg::lang(), "tool_upd_win_ready").into()),
         }
     }
 
     pub fn install_os() -> Result<String> {
         let (ok, out) = sh::script(INSTALL)?;
         match count_after(&out, "INSTALLED ") {
-            Some(n) => Ok(format!("Windows: {n} ta yangilanish")),
-            None if !ok => anyhow::bail!("Windows Update xatosi: {}", sh::tail(&out, 3)),
-            None => Ok("Windows: tayyor".into()),
+            Some(n) => Ok(crate::msg::tf(
+                crate::msg::lang(),
+                "tool_upd_win_found",
+                &[&n],
+            )),
+            None if !ok => anyhow::bail!(
+                "{}",
+                crate::msg::tf(
+                    crate::msg::lang(),
+                    "tool_upd_win_error",
+                    &[&sh::tail(&out, 3)]
+                )
+            ),
+            None => Ok(crate::msg::t(crate::msg::lang(), "tool_upd_win_ready").into()),
         }
     }
 
@@ -394,7 +425,11 @@ mod imp {
         ];
         args.extend(ids.iter().map(|s| s.as_str()));
         sh::run_ok("apt-get", &args)?;
-        Ok(format!("{} ta paket yangilandi", ids.len()))
+        Ok(crate::msg::tf(
+            crate::msg::lang(),
+            "tool_upd_linux_packages",
+            &[&ids.len()],
+        ))
     }
 
     pub fn install_os() -> Result<String> {
@@ -402,7 +437,7 @@ mod imp {
             "sh",
             &["-c", "export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold upgrade"],
         )?;
-        Ok("apt: yangilandi".into())
+        Ok(crate::msg::t(crate::msg::lang(), "tool_upd_apt_updated").into())
     }
 
     pub fn policy_touched() -> crate::sh::Touched {

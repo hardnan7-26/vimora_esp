@@ -197,8 +197,10 @@ pub(super) async fn overlay_task(state: Shared, mut rx: mpsc::Receiver<OverlayRe
                         quick_deaths += 1;
                         if quick_deaths == 1 {
                             let why = LAST_ERROR.lock().unwrap().clone();
-                            report_fault(format!(
-                                "Qulf ekrani bu kompyuterda ochilmayapti: grafik drayverni yangilang ({why})"
+                            report_fault(crate::msg::tf(
+                                crate::msg::lang(),
+                                "ag_lock_screen_no_open",
+                                &[&why],
                             ));
                         }
                         // Start the round again later (a driver may come up after login).

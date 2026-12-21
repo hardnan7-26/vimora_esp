@@ -26,6 +26,7 @@ mod inputlock;
 mod kiosk;
 mod layout;
 mod lessonui;
+mod msg;
 mod netcontrol;
 mod overlay;
 mod popup;
@@ -168,6 +169,9 @@ fn agent_log_file() -> Option<std::fs::File> {
 }
 
 fn main() -> anyhow::Result<()> {
+    // The self-updater's messages ("so'nggi reliz topilmadi", ...) go to the teacher in the PC's
+    // own language: set it once here, so every subcommand (agent, service, updater) inherits it.
+    vimora_update::set_lang(layout::language());
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| "info,wgpu=warn,eframe=warn".into());
     let background = matches!(

@@ -93,11 +93,11 @@ impl Engine {
     fn refresh_changes(&self) -> Result<String> {
         let list = self.shield.changes()?;
         let Some(list) = list else {
-            bail!("bu tizimda overlay tarkibini ko'rib bo'lmaydi (Windows UWF) — yo'lni qo'lda kiriting");
+            bail!("{}", crate::msg::t(crate::msg::lang(), "ag_uwf_no_changes"));
         };
         let n = list.len();
         self.inner.lock().unwrap().changes = Some(list);
-        Ok(format!("{n} ta o'zgarish topildi"))
+        Ok(crate::msg::tf(crate::msg::lang(), "changes_found", &[&n]))
     }
 
     /// Makes these files survive restarts if the PC is protected right now.
@@ -145,9 +145,12 @@ impl Engine {
                 let msg = format!("{e:#}");
                 tracing::warn!("self-update skipped: {msg}");
                 // No internet is normal in a classroom; anything else the teacher should see.
-                let offline = msg.contains("bog'lanib bo'lmadi") || msg.contains("reliz topilmadi");
+                let offline = vimora_update::is_offline_error(&msg);
                 if !offline {
-                    self.push(false, format!("VIMORA yangilanmadi: {msg}"));
+                    self.push(
+                        false,
+                        crate::msg::tf(crate::msg::lang(), "vimora_not_updated", &[&msg]),
+                    );
                 }
             }
         }
@@ -161,7 +164,10 @@ impl Engine {
         let current = vimora_update::current();
         if !vimora_update::is_newer(&p.version, current) {
             PendingUpdate::clear();
-            self.push(true, format!("VIMORA {current} o'rnatildi"));
+            self.push(
+                true,
+                crate::msg::tf(crate::msg::lang(), "vimora_installed", &[&current]),
+            );
             return;
         }
         // The installer finished with an error, or it is still the old version 10 minutes
@@ -172,25 +178,29 @@ impl Engine {
             p.save();
             // Where the installer got to (its step file), so the cause is known.
             let step = match install_step() {
-                Some(s) => format!(", oxirgi qadam: {s}"),
-                None => ", o'rnatuvchi umuman ishga tushmadi".to_string(),
+                Some(s) => crate::msg::tf(crate::msg::lang(), "last_step", &[&s]),
+                None => crate::msg::t(crate::msg::lang(), "installer_not_started").to_string(),
             };
             let why = match code {
-                Some(124) => format!("o'rnatuvchi qotib qoldi va to'xtatildi{step}"),
-                Some(c) => format!("o'rnatuvchi xato kodi {c}{step}"),
-                None => format!("o'rnatuvchi tugamadi{step}"),
+                Some(124) => crate::msg::tf(crate::msg::lang(), "installer_frozen", &[&step]),
+                Some(c) => crate::msg::tf(crate::msg::lang(), "installer_error_code", &[&c, &step]),
+                None => crate::msg::tf(crate::msg::lang(), "installer_incomplete", &[&step]),
             };
             // The first failure on Windows: the second way (the program file itself, no
             // installer) goes at once; the teacher hears of it only if that fails too.
             #[cfg(windows)]
             if p.tries <= 1 {
                 tracing::warn!("installer failed ({why}): trying the second way");
-                let _ = self.job("VIMORA yangilanmoqda (2-usul)", |e| e.update_by_swap());
+                let _ = self.job(
+                    crate::msg::t(crate::msg::lang(), "vimora_updating_swap"),
+                    |e| e.update_by_swap(),
+                );
                 return;
             }
-            let text = format!(
-                "VIMORA {} o'rnatilmadi ({why}, {}-urinish) — keyinroq yana urinib ko'riladi",
-                p.version, p.tries
+            let text = crate::msg::tf(
+                crate::msg::lang(),
+                "vimora_install_retry",
+                &[&p.version, &why, &p.tries],
             );
             // Also for the student's own window.
             self.inner.lock().unwrap().update_note = Some((false, text.clone()));
@@ -203,9 +213,10 @@ impl Engine {
         use vimora_update::Role;
         let rel = vimora_update::latest()?;
         if !rel.is_newer() {
-            return Ok(format!(
-                "VIMORA {} — eng so'nggi versiya",
-                vimora_update::current()
+            return Ok(crate::msg::tf(
+                crate::msg::lang(),
+                "vimora_latest",
+                &[&vimora_update::current()],
             ));
         }
         if let Some(m) =
@@ -233,7 +244,11 @@ impl Engine {
             let mut l = last.lock().unwrap();
             if *l != pct {
                 *l = pct;
-                self.inner.lock().unwrap().busy = Some(format!("VIMORA {v} yuklanmoqda {pct}%"));
+                self.inner.lock().unwrap().busy = Some(crate::msg::tf(
+                    crate::msg::lang(),
+                    "vimora_downloading",
+                    &[&v, &pct],
+                ));
             }
         };
         vimora_update::clear_old(&update_dir());
@@ -250,9 +265,10 @@ impl Engine {
         use vimora_update::Target;
         let rel = vimora_update::latest()?;
         if !rel.is_newer() {
-            return Ok(format!(
-                "VIMORA {} — eng so'nggi versiya",
-                vimora_update::current()
+            return Ok(crate::msg::tf(
+                crate::msg::lang(),
+                "vimora_latest",
+                &[&vimora_update::current()],
             ));
         }
         let _lock = UpdateLock::take()?;
@@ -266,8 +282,11 @@ impl Engine {
             let mut l = last.lock().unwrap();
             if *l != pct {
                 *l = pct;
-                self.inner.lock().unwrap().busy =
-                    Some(format!("VIMORA {v} yuklanmoqda (2-usul) {pct}%"));
+                self.inner.lock().unwrap().busy = Some(crate::msg::tf(
+                    crate::msg::lang(),
+                    "vimora_downloading_swap",
+                    &[&v, &pct],
+                ));
             }
         };
         let pkg =
@@ -280,21 +299,36 @@ impl Engine {
     #[cfg(windows)]
     fn swap_in(self: &Arc<Self>, file: &std::path::Path, version: &str) -> Result<String> {
         let exe = std::env::current_exe()?;
-        let dir = exe.parent().context("dastur papkasi yo'q")?.to_path_buf();
+        let dir = exe
+            .parent()
+            .context(crate::msg::t(crate::msg::lang(), "ag_no_program_dir"))?
+            .to_path_buf();
         let new = dir.join("vimora-student.new");
         let expected = std::fs::metadata(file)?.len();
-        std::fs::copy(file, &new).context("yangi fayl nusxalanmadi")?;
+        std::fs::copy(file, &new)
+            .context(crate::msg::t(crate::msg::lang(), "ag_new_file_not_copied"))?;
         // A partial or HTML download must never replace a working executable.
         let staged = std::fs::metadata(&new).map_or(0, |m| m.len());
         if staged < 1_000_000 || staged != expected {
             let _ = std::fs::remove_file(&new);
-            bail!("yuklangan fayl to'liq emas: {staged} / {expected} bayt");
+            bail!(
+                "{}",
+                crate::msg::tf(
+                    crate::msg::lang(),
+                    "ag_download_incomplete",
+                    &[&staged, &expected]
+                )
+            );
         }
         if self.shield.protected_now() {
             self.shield
                 .queue_commit(vec![dir.to_string_lossy().into_owned()]);
         }
-        self.inner.lock().unwrap().busy = Some(format!("VIMORA {version} o'rnatilmoqda (2-usul)"));
+        self.inner.lock().unwrap().busy = Some(crate::msg::tf(
+            crate::msg::lang(),
+            "vimora_installing_swap",
+            &[&version],
+        ));
         let tries = PendingUpdate::load()
             .filter(|p| p.version == version)
             .map_or(0, |p| p.tries)
@@ -322,7 +356,10 @@ impl Engine {
             // silent "update never happens".
             let _ = std::fs::write(&result_path, "22");
             self.inner.lock().unwrap().busy = None;
-            bail!("eski faylni chetga surib bo'lmadi: {e}");
+            bail!(
+                "{}",
+                crate::msg::tf(crate::msg::lang(), "ag_old_file_move", &[&e])
+            );
         }
         if let Err(e) = std::fs::rename(&new, &exe) {
             // The old file must come back: a silent failure here leaves the PC with no
@@ -332,19 +369,34 @@ impl Engine {
             if std::fs::rename(&old, &exe).is_err() {
                 std::thread::sleep(Duration::from_millis(800));
                 if let Err(retry) = std::fs::rename(&old, &exe) {
-                    restore.push(format!(
-                        "QAYTARISH XATOSI: eski fayl {old:?} joyiga qaytmadi: {retry}"
+                    let old_dbg = format!("{old:?}");
+                    restore.push(crate::msg::tf(
+                        crate::msg::lang(),
+                        "ag_restore_old_file_failed",
+                        &[&old_dbg, &retry],
                     ));
                 }
             }
             let _ = std::fs::write(&result_path, "22");
             self.inner.lock().unwrap().busy = None;
             if restore.is_empty() {
-                bail!("yangi faylni joyiga qo'yib bo'lmadi: {e}; eski versiya qaytarildi");
+                bail!(
+                    "{}",
+                    crate::msg::tf(
+                        crate::msg::lang(),
+                        "ag_new_file_swap_failed_restored",
+                        &[&e]
+                    )
+                );
             }
+            let detail = restore.join("; ");
             bail!(
-                "yangi faylni joyiga qo'yib bo'lmadi: {e}; {}",
-                restore.join("; ")
+                "{}",
+                crate::msg::tf(
+                    crate::msg::lang(),
+                    "ag_new_file_swap_failed",
+                    &[&e, &detail]
+                )
             );
         }
 
@@ -355,27 +407,49 @@ impl Engine {
             let _ = std::fs::remove_file(&failed);
             let mut rollback = Vec::new();
             if let Err(e) = std::fs::rename(&exe, &failed) {
-                rollback.push(format!("xato faylni chetga surish: {e}"));
+                rollback.push(crate::msg::tf(
+                    crate::msg::lang(),
+                    "ag_failed_file_move",
+                    &[&e],
+                ));
             }
             if let Err(e) = std::fs::rename(&old, &exe) {
-                rollback.push(format!("eski faylni qaytarish: {e}"));
+                rollback.push(crate::msg::tf(
+                    crate::msg::lang(),
+                    "ag_restore_old_file",
+                    &[&e],
+                ));
             } else {
                 let _ = std::fs::remove_file(&failed);
                 // The failed setup may already have changed the registrations (its first step
                 // is rewriting firewall rules and scheduled tasks): recreate them from the
                 // restored executable, or a later discovery/update silently stops working.
                 if let Err(e) = run_setup_transaction(&exe) {
-                    rollback.push(format!("eski faylni qayta ro'yxatdan o'tkazish: {e:#}"));
+                    let reason = format!("{e:#}");
+                    rollback.push(crate::msg::tf(
+                        crate::msg::lang(),
+                        "ag_reregister_old_file",
+                        &[&reason],
+                    ));
                 }
             }
             let _ = std::fs::write(&result_path, "23");
             self.inner.lock().unwrap().busy = None;
             let detail = if rollback.is_empty() {
-                "eski versiya qaytarildi".to_string()
+                crate::msg::t(crate::msg::lang(), "ag_old_version_restored").to_string()
             } else {
-                format!("QAYTARISH XATOSI: {}", rollback.join("; "))
+                let joined = rollback.join("; ");
+                crate::msg::tf(crate::msg::lang(), "ag_restore_error", &[&joined])
             };
-            bail!("setup muvaffaqiyatsiz: {setup_error:#}; {detail}");
+            let setup_text = format!("{setup_error:#}");
+            bail!(
+                "{}",
+                crate::msg::tf(
+                    crate::msg::lang(),
+                    "ag_setup_failed",
+                    &[&setup_text, &detail]
+                )
+            );
         }
         if let Err(e) = std::fs::write(&result_path, "0") {
             tracing::warn!("install-result.txt yozilmadi: {e}");
@@ -385,8 +459,10 @@ impl Engine {
             tracing::info!("new program file in place: restarting the service");
             std::process::exit(0);
         });
-        Ok(format!(
-            "VIMORA {version} o'rnatildi — qayta ishga tushmoqda"
+        Ok(crate::msg::tf(
+            crate::msg::lang(),
+            "vimora_installed_restarting",
+            &[&version],
         ))
     }
 
@@ -402,9 +478,11 @@ impl Engine {
         }
         let rev = i.updates_info.as_ref().map_or(1, |(r, _)| r + 1);
         i.updates_info = Some((rev, info));
-        Ok(format!(
-            "Yangilanishlar: tizim {os} ta, dasturlar {} ta",
-            apps_pending.unwrap_or(0)
+        let pending = apps_pending.unwrap_or(0);
+        Ok(crate::msg::tf(
+            crate::msg::lang(),
+            "updates_count",
+            &[&os, &pending],
         ))
     }
 
@@ -417,7 +495,7 @@ impl Engine {
         let rev = i.apps.as_ref().map_or(1, |(r, _)| r + 1);
         i.apps = Some((rev, list));
         i.app_updates = Some(pending);
-        Ok(format!("{n} ta dastur topildi"))
+        Ok(crate::msg::tf(crate::msg::lang(), "ag_apps_found", &[&n]))
     }
 
     /// Looks for updates and applications shortly after start and every two hours, so the
@@ -459,7 +537,9 @@ impl Engine {
         }
         // In the background: the window follows it through `update_state`, the same progress
         // the teacher sees.
-        self.job("VIMORA yangilanishi tekshirilmoqda", |e| e.run_update())
+        self.job(crate::msg::t(crate::msg::lang(), "vimora_checking"), |e| {
+            e.run_update()
+        })
     }
 
     /// `update_vimora`, with its outcome kept for the student's window.
@@ -496,7 +576,7 @@ impl Engine {
         // Shown as "busy" while it runs; nobody else clears it.
         self.inner.lock().unwrap().busy = None;
         if let Ok(m) = &res {
-            if !m.contains("o'rnatilmoqda") {
+            if !m.contains(crate::msg::t(crate::msg::lang(), "installing_verb")) {
                 self.push(true, m.clone());
             }
         }
@@ -512,13 +592,15 @@ impl Engine {
         let name = file
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
-            .context("fayl nomi yo'q")?;
-        let data = std::fs::read(file).context("yangilanish faylini o'qib bo'lmadi")?;
+            .context(crate::msg::t(crate::msg::lang(), "file_name_missing"))?;
+        let data =
+            std::fs::read(file).context(crate::msg::t(crate::msg::lang(), "update_file_read"))?;
         let version = vimora_update::verify_package(&name, &data, sums, sig)?;
         if !vimora_update::is_newer(&version, vimora_update::current()) {
-            return Ok(format!(
-                "VIMORA {} — eng so'nggi versiya",
-                vimora_update::current()
+            return Ok(crate::msg::tf(
+                crate::msg::lang(),
+                "vimora_latest",
+                &[&vimora_update::current()],
             ));
         }
         if let Some(m) = install_running(&version).or_else(|| installed_waiting_restart(&version)) {
@@ -534,7 +616,10 @@ impl Engine {
             #[cfg(windows)]
             return self.swap_in(&path, &version);
             #[cfg(not(windows))]
-            bail!("bu fayl faqat Windows uchun");
+            bail!(
+                "{}",
+                crate::msg::t(crate::msg::lang(), "ag_windows_only_file")
+            );
         }
         self.start_install(&path, &version)
     }
@@ -544,7 +629,8 @@ impl Engine {
         if self.shield.protected_now() {
             if !cfg!(windows) {
                 bail!(
-                    "Muzlatish yoqilgan: VIMORA {version} ni o'rnatish uchun avval uni o'chiring"
+                    "{}",
+                    crate::msg::tf(crate::msg::lang(), "ag_frozen_install", &[&version])
                 );
             }
             // The freeze would throw the new files away at the next restart (the PC would fall
@@ -557,7 +643,11 @@ impl Engine {
                 self.shield.queue_commit(vec![dir]);
             }
         }
-        self.inner.lock().unwrap().busy = Some(format!("VIMORA {version} o'rnatilmoqda"));
+        self.inner.lock().unwrap().busy = Some(crate::msg::tf(
+            crate::msg::lang(),
+            "vimora_installing",
+            &[&version],
+        ));
         let tries = PendingUpdate::load()
             .filter(|p| p.version == version)
             .map_or(0, |p| p.tries)
@@ -585,7 +675,11 @@ impl Engine {
             }
             me.check_pending_update();
         });
-        Ok(format!("VIMORA {version} o'rnatilmoqda"))
+        Ok(crate::msg::tf(
+            crate::msg::lang(),
+            "vimora_installing",
+            &[&version],
+        ))
     }
 
     /// Runs `f` on a background thread; the outcome arrives later through [`status`].
@@ -597,7 +691,10 @@ impl Engine {
         {
             let mut i = self.inner.lock().unwrap();
             if let Some(b) = &i.busy {
-                bail!("hozir boshqa jarayon ketmoqda: {b}");
+                bail!(
+                    "{}",
+                    crate::msg::tf(crate::msg::lang(), "another_job_running", &[&b])
+                );
             }
             i.busy = Some(label.to_string());
         }
@@ -622,7 +719,7 @@ impl Engine {
                 self.refresh_freeze();
                 if restart {
                     sh::restart_soon()?;
-                    format!("{msg} — qayta yuklanmoqda")
+                    crate::msg::tf(crate::msg::lang(), "restarting", &[&msg])
                 } else {
                     msg
                 }
@@ -638,14 +735,20 @@ impl Engine {
                 let running = self.inner.lock().unwrap().busy.clone();
                 match running {
                     Some(b) if b.to_lowercase().contains("vimora") => {
-                        format!("{b} (allaqachon boshlangan)")
+                        format!(
+                            "{b}{}",
+                            crate::msg::t(crate::msg::lang(), "already_started")
+                        )
                     }
-                    _ => self.job("VIMORA yangilanmoqda", |e| e.run_update())?,
+                    _ => self.job(crate::msg::t(crate::msg::lang(), "vimora_updating"), |e| {
+                        e.run_update()
+                    })?,
                 }
             }
-            PrivCommand::CheckUpdates => {
-                self.job("Yangilanishlar tekshirilmoqda", |e| e.refresh_updates())?
-            }
+            PrivCommand::CheckUpdates => self
+                .job(crate::msg::t(crate::msg::lang(), "checking_updates"), |e| {
+                    e.refresh_updates()
+                })?,
             PrivCommand::InstallUpdates { os, apps, restart } => {
                 if self.shield.protected_now() {
                     // Installing on the overlay would vanish: commit cycle instead.
@@ -656,30 +759,40 @@ impl Engine {
                     }
                     return Ok(msg);
                 }
-                self.job("Yangilanishlar o'rnatilmoqda", move |e| {
-                    let report = updates::install(os, apps, &e.shield.store().app_updates)?;
-                    {
-                        let mut i = e.inner.lock().unwrap();
-                        if os {
-                            i.os_updates = Some(0);
+                self.job(
+                    crate::msg::t(crate::msg::lang(), "installing_updates"),
+                    move |e| {
+                        let report = updates::install(os, apps, &e.shield.store().app_updates)?;
+                        {
+                            let mut i = e.inner.lock().unwrap();
+                            if os {
+                                i.os_updates = Some(0);
+                            }
+                            if apps {
+                                i.app_updates = Some(0);
+                            }
                         }
-                        if apps {
-                            i.app_updates = Some(0);
+                        if restart && updates::reboot_required() {
+                            sh::restart_soon()?;
+                            return Ok(crate::msg::tf(
+                                crate::msg::lang(),
+                                "restarting",
+                                &[&report],
+                            ));
                         }
-                    }
-                    if restart && updates::reboot_required() {
-                        sh::restart_soon()?;
-                        return Ok(format!("{report} — qayta yuklanmoqda"));
-                    }
-                    Ok(report)
-                })?
+                        Ok(report)
+                    },
+                )?
             }
             PrivCommand::Power(a) => {
                 if a == PowerAction::Logoff {
-                    bail!("seansdan chiqarish foydalanuvchi agentida bajariladi");
+                    bail!(
+                        "{}",
+                        crate::msg::t(crate::msg::lang(), "ag_logoff_in_agent")
+                    );
                 }
                 system::power(a)?;
-                format!("{a:?}")
+                crate::msg::t(crate::msg::lang(), crate::agent::power_key(a)).to_string()
             }
             PrivCommand::SetNetPolicy(p) => {
                 save_policy("net-policy.json", &p);
@@ -697,7 +810,9 @@ impl Engine {
                         i.apps = Some((rev + 1, list));
                     }
                 }
-                self.job("Dasturlar ro'yxati olinmoqda", |e| e.refresh_apps())?
+                self.job(crate::msg::t(crate::msg::lang(), "fetching_apps"), |e| {
+                    e.refresh_apps()
+                })?
             }
             PrivCommand::InstallUpdateIds(ids) => {
                 if self.shield.protected_now() {
@@ -706,11 +821,14 @@ impl Engine {
                     self.refresh_freeze();
                     return Ok(msg);
                 }
-                self.job("Yangilanishlar o'rnatilmoqda", move |e| {
-                    let report = updates::install_ids(&ids);
-                    let _ = e.refresh_updates();
-                    report
-                })?
+                self.job(
+                    crate::msg::t(crate::msg::lang(), "installing_updates"),
+                    move |e| {
+                        let report = updates::install_ids(&ids);
+                        let _ = e.refresh_updates();
+                        report
+                    },
+                )?
             }
             PrivCommand::UpgradeApps(ids) => {
                 if self.shield.protected_now() {
@@ -718,36 +836,46 @@ impl Engine {
                     self.refresh_freeze();
                     return Ok(msg);
                 }
-                self.job("Dasturlar yangilanmoqda", move |e| {
-                    // The list is looked at again whatever came of it: what went in loses its
-                    // update button, what failed keeps it.
-                    // Which one is being updated, and how far: the teacher draws a bar.
-                    let report = apps::upgrade(&ids, &|i, n, id| {
-                        e.inner.lock().unwrap().busy = Some(format!(
-                            "Dasturlar yangilanmoqda: {id} ({}/{n}) {}%",
-                            i + 1,
-                            i * 100 / n.max(1)
-                        ));
-                    });
-                    let _ = e.refresh_apps();
-                    report
-                })?
+                self.job(
+                    crate::msg::t(crate::msg::lang(), "apps_updating"),
+                    move |e| {
+                        // The list is looked at again whatever came of it: what went in loses its
+                        // update button, what failed keeps it.
+                        // Which one is being updated, and how far: the teacher draws a bar.
+                        let report = apps::upgrade(&ids, &|i, n, id| {
+                            let done = i + 1;
+                            let pct = i * 100 / n.max(1);
+                            e.inner.lock().unwrap().busy = Some(crate::msg::tf(
+                                crate::msg::lang(),
+                                "apps_updating_progress",
+                                &[&id, &done, &n, &pct],
+                            ));
+                        });
+                        let _ = e.refresh_apps();
+                        report
+                    },
+                )?
             }
             PrivCommand::SetUac(on) => set_uac(on)?,
             PrivCommand::UninstallVimora => {
                 remove_vimora()?;
-                "VIMORA o'chirilmoqda".into()
+                crate::msg::t(crate::msg::lang(), "vimora_powering_off").into()
             }
-            PrivCommand::UninstallApp(id) => self.job("Dastur o'chirilmoqda", move |e| {
-                let msg = apps::uninstall(&id)?;
-                // A fresh list goes to the teacher (the removed one is gone from it).
-                if let Ok(list) = apps::list(&e.shield.store().app_updates) {
-                    let mut i = e.inner.lock().unwrap();
-                    let rev = i.apps.as_ref().map_or(1, |(r, _)| r + 1);
-                    i.apps = Some((rev, list));
-                }
-                Ok(msg)
-            })?,
+            PrivCommand::UninstallApp(id) => {
+                self.job(
+                    crate::msg::t(crate::msg::lang(), "uninstalling_app"),
+                    move |e| {
+                        let msg = apps::uninstall(&id)?;
+                        // A fresh list goes to the teacher (the removed one is gone from it).
+                        if let Ok(list) = apps::list(&e.shield.store().app_updates) {
+                            let mut i = e.inner.lock().unwrap();
+                            let rev = i.apps.as_ref().map_or(1, |(r, _)| r + 1);
+                            i.apps = Some((rev, list));
+                        }
+                        Ok(msg)
+                    },
+                )?
+            }
             PrivCommand::SetShadowPassword(pw) => {
                 self.shield.set_password(&pw)?;
                 String::new()
@@ -779,7 +907,7 @@ impl Engine {
                 msg
             }
             // Handled by the service itself (it owns the pairing); nothing to do in the engine.
-            PrivCommand::Unpair => "O'qituvchidan ajratildi".into(),
+            PrivCommand::Unpair => crate::msg::t(crate::msg::lang(), "unpaired").into(),
             PrivCommand::ListChanges => self.refresh_changes()?,
             PrivCommand::CommitPaths(paths) => {
                 let msg = self.shield.commit_paths(&paths)?;
@@ -799,15 +927,13 @@ impl Engine {
                     *rev += 1;
                 }
                 let off = changes.iter().filter(|(_, on)| !on).count();
-                format!(
-                    "Dastur yangilanishlari: {} ta o'zgardi ({off} ta o'chirildi)",
-                    changes.len()
-                )
+                let changed = changes.len();
+                crate::msg::tf(crate::msg::lang(), "app_updates_changed", &[&changed, &off])
             }
             PrivCommand::SetPersistentFolders(folders) => self.shield.set_persistent(folders)?,
             PrivCommand::RenameComputer { name, restart } => {
                 if !vimora_core::valid_computer_name(&name) {
-                    bail!("noto'g'ri nom: 1–15 ta harf, raqam yoki '-'");
+                    bail!("{}", crate::msg::t(crate::msg::lang(), "bad_name"));
                 }
                 if cfg!(windows) && self.shield.protected_now() {
                     let msg = self.shield.queue(Task::Rename { name })?;
@@ -824,14 +950,12 @@ impl Engine {
                 if restart && cfg!(windows) {
                     sh::restart_soon()?;
                 }
-                format!(
-                    "Kompyuter nomi: {name}{}",
-                    if cfg!(windows) {
-                        " (qayta yuklangandan keyin)"
-                    } else {
-                        ""
-                    }
-                )
+                let suffix = if cfg!(windows) {
+                    crate::msg::t(crate::msg::lang(), "after_reboot")
+                } else {
+                    ""
+                };
+                crate::msg::tf(crate::msg::lang(), "computer_name", &[&name, &suffix])
             }
         };
         self.refresh_freeze();
@@ -904,9 +1028,8 @@ impl Engine {
             Task::InstallUpdates { os, apps } => {
                 updates::install(*os, *apps, &me.shield.store().app_updates)
             }
-            Task::Rename { name } => {
-                system::rename_computer(name).map(|_| format!("Kompyuter nomi: {name}"))
-            }
+            Task::Rename { name } => system::rename_computer(name)
+                .map(|_| crate::msg::tf(crate::msg::lang(), "computer_name_plain", &[&name])),
             Task::InstallUpdateIds(ids) => updates::install_ids(ids),
             Task::UpgradeApps(ids) => apps::upgrade(ids, &|_, _, _| {}),
         });
@@ -933,16 +1056,26 @@ impl Engine {
 fn run_setup_transaction(exe: &std::path::Path) -> Result<()> {
     let mut child = sh::quiet(std::process::Command::new(exe).arg("setup"))
         .spawn()
-        .context("setup ishga tushmadi")?;
+        .context(crate::msg::t(crate::msg::lang(), "setup_start_failed"))?;
     let started = Instant::now();
     loop {
-        match child.try_wait().context("setup holatini o'qib bo'lmadi")? {
+        match child
+            .try_wait()
+            .context(crate::msg::t(crate::msg::lang(), "setup_status_read"))?
+        {
             Some(status) if status.success() => return Ok(()),
-            Some(status) => bail!("setup xato kodi {}", status.code().unwrap_or(-1)),
+            Some(status) => bail!(
+                "{}",
+                crate::msg::tf(
+                    crate::msg::lang(),
+                    "setup_error_code",
+                    &[&status.code().unwrap_or(-1)]
+                )
+            ),
             None if started.elapsed() >= Duration::from_secs(90) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                bail!("setup 90 soniyada tugamadi");
+                bail!("{}", crate::msg::t(crate::msg::lang(), "setup_timeout"));
             }
             None => std::thread::sleep(Duration::from_millis(500)),
         }
@@ -975,15 +1108,19 @@ fn install_running(version: &str) -> Option<String> {
     (fresh && !done && !vimora_update::is_newer(version, &p.version)).then(|| {
         // Where the installer is, in words ("… · sozlanmoqda").
         let step = match install_step().as_deref() {
-            Some("start") | Some("files") => "fayllar almashtirilmoqda",
-            Some("restart") | Some("setup") => "sozlanmoqda",
-            Some("done") => "tugatilmoqda",
+            Some("start") | Some("files") => crate::msg::t(crate::msg::lang(), "step_files"),
+            Some("restart") | Some("setup") => crate::msg::t(crate::msg::lang(), "step_setup"),
+            Some("done") => crate::msg::t(crate::msg::lang(), "step_done"),
             _ => "",
         };
         if step.is_empty() {
-            format!("VIMORA {} o'rnatilmoqda", p.version)
+            crate::msg::tf(crate::msg::lang(), "vimora_installing", &[&p.version])
         } else {
-            format!("VIMORA {} o'rnatilmoqda · {step}", p.version)
+            crate::msg::tf(
+                crate::msg::lang(),
+                "vimora_installing_step",
+                &[&p.version, &step],
+            )
         }
     })
 }
@@ -1077,9 +1214,10 @@ fn installed_waiting_restart(version: &str) -> Option<String> {
         tracing::info!("new version installed: restarting the service on it");
         std::process::exit(0);
     });
-    Some(format!(
-        "VIMORA {} o'rnatildi — qayta ishga tushmoqda",
-        p.version
+    Some(crate::msg::tf(
+        crate::msg::lang(),
+        "vimora_installed_restarting",
+        &[&p.version],
     ))
 }
 
@@ -1103,7 +1241,9 @@ impl UpdateLock {
             .write(true)
             .create_new(true)
             .open(&path)
-            .map_err(|_| anyhow::anyhow!("VIMORA allaqachon yangilanmoqda"))?;
+            .map_err(|_| {
+                anyhow::anyhow!(crate::msg::t(crate::msg::lang(), "vimora_already_updating"))
+            })?;
         Ok(Self(path))
     }
 }
@@ -1122,7 +1262,7 @@ fn remove_vimora() -> Result<()> {
         let un = crate::layout::here()
             .map(|d| d.join("uninstall.exe"))
             .filter(|p| p.exists())
-            .context("uninstall.exe topilmadi")?;
+            .context(crate::msg::t(crate::msg::lang(), "ag_uninstaller_missing"))?;
         let tr = format!("\"{}\" /S /BYTEACHER", un.display());
         sh::run_ok(
             "schtasks",
@@ -1242,14 +1382,17 @@ fn set_uac(on: bool) -> Result<String> {
             )?;
         }
         Ok(if on {
-            "UAC yoqildi — kompyuter qayta yuklangach kuchga kiradi".into()
+            crate::msg::t(crate::msg::lang(), "uac_enabled").into()
         } else {
-            "UAC o'chirildi — kompyuter qayta yuklangach kuchga kiradi".into()
+            crate::msg::t(crate::msg::lang(), "uac_disabled").into()
         })
     }
     #[cfg(not(windows))]
     {
         let _ = on;
-        bail!("UAC faqat Windowsda bor")
+        bail!(
+            "{}",
+            crate::msg::t(crate::msg::lang(), "ag_uac_windows_only")
+        )
     }
 }

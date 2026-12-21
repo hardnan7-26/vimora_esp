@@ -125,8 +125,16 @@ pub struct ChatMsg {
     pub read: std::collections::BTreeSet<u64>,
 }
 
-/// What the student agent answers when the chat panel took the message.
-pub const CHAT_DELIVERED: &str = "xabar yetkazildi";
+/// What the student agent answers when the chat panel took the message. The student answers in
+/// its own PC language (`apps/vimora-student/src/msg/agent.rs`, key `ag_chat_delivered`), so the
+/// teacher accepts every language: older students answer in Uzbek, newer ones in whatever the
+/// student PC is set to.
+pub const CHAT_DELIVERED: &[&str] = &[
+    "xabar yetkazildi",     // uz
+    "сообщение доставлено", // ru
+    "message delivered",    // en
+    "mensaje entregado",    // es
+];
 
 pub struct Hub {
     /// Signs sessions and privileged commands; student PCs pin its public key.
@@ -946,7 +954,7 @@ async fn session(
                         continue;
                     }
                     // Chat delivery is a tick on the message, not a notification.
-                    if ok && message == CHAT_DELIVERED {
+                    if ok && CHAT_DELIVERED.contains(&message.as_str()) {
                         hub.lock().unwrap().chat_delivered(id);
                         continue;
                     }

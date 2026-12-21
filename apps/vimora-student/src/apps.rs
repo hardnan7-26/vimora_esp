@@ -47,7 +47,7 @@ pub fn blocked(prefs: &BTreeMap<String, bool>) -> Vec<String> {
 /// Uninstalls an application silently (winget on Windows; snap or apt on Ubuntu).
 pub fn uninstall(id: &str) -> Result<String> {
     if id.trim().is_empty() || id.starts_with('-') {
-        anyhow::bail!("dastur noto'g'ri");
+        anyhow::bail!("{}", crate::msg::t(crate::msg::lang(), "tool_apps_bad"));
     }
     imp::uninstall(id)
 }
@@ -71,12 +71,16 @@ pub fn upgrade(ids: &[String], progress: &dyn Fn(usize, usize, &str)) -> Result<
         anyhow::bail!("{}", failed.join("; "));
     }
     if failed.is_empty() {
-        Ok(format!("{done} ta dastur yangilandi"))
+        Ok(crate::msg::tf(
+            crate::msg::lang(),
+            "tool_apps_upgraded",
+            &[&done],
+        ))
     } else {
-        Ok(format!(
-            "{done} ta dastur yangilandi, {} tasi o'rnatilmadi ({})",
-            failed.len(),
-            failed.join("; ")
+        Ok(crate::msg::tf(
+            crate::msg::lang(),
+            "tool_apps_upgraded_partial",
+            &[&done, &failed.len(), &failed.join("; ")],
         ))
     }
 }
@@ -92,7 +96,7 @@ fn short_error(text: &str) -> String {
             .take_while(|c| c.is_ascii_digit() || *c == '-')
             .collect();
         if !code.is_empty() {
-            return format!("o'rnatuvchi xatosi ({code})");
+            return crate::msg::tf(crate::msg::lang(), "tool_apps_installer_error", &[&code]);
         }
     }
     let cut = lower.find(" · installer log").unwrap_or(text.len());
@@ -218,9 +222,20 @@ mod imp {
             "--disable-interactivity",
         ])?;
         if !ok {
-            anyhow::bail!("o'chirilmadi: {}", sh::tail(&out, 2));
+            anyhow::bail!(
+                "{}",
+                crate::msg::tf(
+                    crate::msg::lang(),
+                    "tool_apps_uninstall_failed",
+                    &[&sh::tail(&out, 2)]
+                )
+            );
         }
-        Ok(format!("{id} o'chirildi"))
+        Ok(crate::msg::tf(
+            crate::msg::lang(),
+            "tool_apps_uninstalled",
+            &[&id],
+        ))
     }
 
     pub fn list() -> Result<Vec<AppInfo>> {
@@ -231,7 +246,14 @@ mod imp {
         ])?;
         let apps = parse_winget_table(&out);
         if apps.is_empty() {
-            anyhow::bail!("winget ro'yxat bermadi: {}", sh::tail(&out, 2));
+            anyhow::bail!(
+                "{}",
+                crate::msg::tf(
+                    crate::msg::lang(),
+                    "tool_apps_list_failed",
+                    &[&sh::tail(&out, 2)]
+                )
+            );
         }
         Ok(apps)
     }
@@ -305,7 +327,11 @@ mod imp {
             ])?;
             done += ok as usize;
         }
-        Ok(format!("dasturlar: {done}/{} yangilandi", pending.len()))
+        Ok(crate::msg::tf(
+            crate::msg::lang(),
+            "tool_apps_summary",
+            &[&done, &pending.len()],
+        ))
     }
 }
 
@@ -348,9 +374,20 @@ mod imp {
             )?
         };
         if !ok {
-            anyhow::bail!("o'chirilmadi: {}", sh::tail(&out, 2));
+            anyhow::bail!(
+                "{}",
+                crate::msg::tf(
+                    crate::msg::lang(),
+                    "tool_apps_uninstall_failed",
+                    &[&sh::tail(&out, 2)]
+                )
+            );
         }
-        Ok(format!("{id} o'chirildi"))
+        Ok(crate::msg::tf(
+            crate::msg::lang(),
+            "tool_apps_uninstalled",
+            &[&id],
+        ))
     }
 
     pub fn list() -> Result<Vec<AppInfo>> {

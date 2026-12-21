@@ -35,7 +35,7 @@ pub fn open_url(url: &str) -> Result<()> {
         format!("https://{url}")
     };
     if !(url.starts_with("http://") || url.starts_with("https://")) {
-        bail!("only http(s) links are allowed");
+        bail!("{}", crate::msg::t(crate::msg::lang(), "tool_sys_bad_url"));
     }
     #[cfg(windows)]
     {
@@ -137,7 +137,10 @@ mod browser_windows {
                 return Ok(());
             }
         }
-        bail!("brauzer ishga tushirildi, lekin oyna paydo bo'lmadi (brauzer o'rnatilmagan yoki bloklangan bo'lishi mumkin)")
+        bail!(
+            "{}",
+            crate::msg::t(crate::msg::lang(), "tool_sys_no_browser_window")
+        )
     }
 }
 
@@ -285,7 +288,10 @@ fn open_target(url: &str) -> Result<()> {
             }
         }
         if let Some(e) = last {
-            bail!("brauzerni ochib bo'lmadi: {e}");
+            bail!(
+                "{}",
+                crate::msg::tf(crate::msg::lang(), "tool_sys_browser_open_failed", &[&e])
+            );
         }
     }
     #[cfg(target_os = "macos")]
@@ -296,10 +302,9 @@ fn open_target(url: &str) -> Result<()> {
 }
 
 pub fn run_program(program: &str, args: &[String]) -> Result<()> {
-    Command::new(program)
-        .args(args)
-        .spawn()
-        .with_context(|| format!("cannot start {program}"))?;
+    Command::new(program).args(args).spawn().with_context(|| {
+        crate::msg::tf(crate::msg::lang(), "tool_sys_cannot_start", &[&program])
+    })?;
     Ok(())
 }
 
@@ -321,7 +326,7 @@ pub fn power(action: PowerAction) -> Result<()> {
     Command::new(prog)
         .args(&args)
         .spawn()
-        .with_context(|| format!("{prog} failed"))?;
+        .with_context(|| crate::msg::tf(crate::msg::lang(), "tool_sys_prog_failed", &[&prog]))?;
     Ok(())
 }
 
@@ -491,7 +496,7 @@ fn legacy_mac() -> String {
 /// Changes the system computer name (Windows: effective after a restart).
 pub fn rename_computer(name: &str) -> Result<()> {
     if !vimora_core::valid_computer_name(name) {
-        bail!("noto'g'ri nom: 1–15 ta harf, raqam yoki '-'");
+        bail!("{}", crate::msg::t(crate::msg::lang(), "bad_name"));
     }
     #[cfg(windows)]
     crate::sh::run_ok(
@@ -568,10 +573,17 @@ pub fn save_file(name: &str, data: &[u8]) -> Result<PathBuf> {
 pub fn open_received(name: &str) -> Result<String> {
     let path = safe_join(&received_dir(), name);
     if !path.exists() {
-        anyhow::bail!("fayl topilmadi: {name}");
+        anyhow::bail!(
+            "{}",
+            crate::msg::tf(crate::msg::lang(), "tool_sys_file_not_found", &[&name])
+        );
     }
     open_path(&path)?;
-    Ok(format!("ochildi: {}", path.display()))
+    Ok(crate::msg::tf(
+        crate::msg::lang(),
+        "tool_sys_opened",
+        &[&path.display()],
+    ))
 }
 
 /// The student's assignment folder: Documents/Topshiriq (created when missing).

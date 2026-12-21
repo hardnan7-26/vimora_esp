@@ -185,7 +185,7 @@ impl eframe::App for About {
         let installing = state
             .busy
             .as_deref()
-            .is_some_and(|b| b.contains("o'rnatilmoqda"));
+            .is_some_and(|b| b.contains(crate::msg::t(l, "installing_verb")));
         if installing || state.installed.is_some() {
             let since = *self.closing_at.get_or_insert_with(std::time::Instant::now);
             if since.elapsed() > std::time::Duration::from_millis(1500) {
@@ -254,7 +254,9 @@ impl About {
         if let Some(b) = state.busy.as_deref() {
             return match percent_of(b) {
                 Some(pct) => Progress::Percent(pct),
-                None if b.contains("o'rnatilmoqda") => Progress::Waiting(t(l, "installing")),
+                None if b.contains(crate::msg::t(l, "installing_verb")) => {
+                    Progress::Waiting(t(l, "installing"))
+                }
                 None => Progress::Waiting(t(l, "checking")),
             };
         }
@@ -262,7 +264,9 @@ impl About {
             return Progress::Failed(t(l, "noservice"));
         }
         match &state.last {
-            Some((true, m)) if m.contains("o'rnatilmoqda") => Progress::Idle("", quiet),
+            Some((true, m)) if m.contains(crate::msg::t(l, "installing_verb")) => {
+                Progress::Idle("", quiet)
+            }
             Some((true, _)) => Progress::Done(t(l, "latest")),
             Some((false, m)) => Progress::Failed(m),
             None => Progress::Idle("", quiet),

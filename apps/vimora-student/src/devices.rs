@@ -16,28 +16,29 @@ use vimora_core::{DevicePolicy, UsbMode};
 /// Applies the policy; returns a summary for the teacher.
 pub fn apply(p: &DevicePolicy) -> Result<String> {
     imp::apply(p)?;
-    let mut off = vec![];
+    let lang = crate::msg::lang();
+    let mut off: Vec<&str> = vec![];
     match p.usb {
         UsbMode::Allow => {}
-        UsbMode::ReadOnly => off.push("USB (faqat o'qish)"),
+        UsbMode::ReadOnly => off.push(crate::msg::t(lang, "tool_dev_usb_ro")),
         UsbMode::Block => off.push("USB"),
     }
     for (on, name) in [
         (p.cd, "CD/DVD"),
-        (p.printer, "printer"),
-        (p.camera, "kamera"),
-        (p.microphone, "mikrofon"),
+        (p.printer, crate::msg::t(lang, "tool_dev_printer")),
+        (p.camera, crate::msg::t(lang, "tool_dev_camera")),
+        (p.microphone, crate::msg::t(lang, "tool_dev_microphone")),
         (p.bluetooth, "Bluetooth"),
-        (p.sound_off, "ovoz"),
+        (p.sound_off, crate::msg::t(lang, "tool_dev_sound")),
     ] {
         if on {
             off.push(name);
         }
     }
     Ok(if off.is_empty() {
-        "Qurilmalar: hammasiga ruxsat".into()
+        crate::msg::t(lang, "tool_dev_all_allowed").into()
     } else {
-        format!("Qurilmalar cheklandi: {}", off.join(", "))
+        crate::msg::tf(lang, "tool_dev_blocked", &[&off.join(", ")])
     })
 }
 

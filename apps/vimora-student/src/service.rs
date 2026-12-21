@@ -173,7 +173,7 @@ pub async fn call(req: IpcReq) -> Result<IpcResp> {
         TcpStream::connect(("127.0.0.1", port())),
     )
     .await
-    .context("VIMORA xizmati javob bermadi")??;
+    .context(crate::msg::t(crate::msg::lang(), "ag_service_no_reply"))??;
     write_msg(&mut s, &req).await?;
     let wait = if long {
         Duration::from_secs(900)
@@ -182,7 +182,7 @@ pub async fn call(req: IpcReq) -> Result<IpcResp> {
     };
     tokio::time::timeout(wait, read_msg(&mut s))
         .await
-        .context("VIMORA xizmati javob bermadi")?
+        .context(crate::msg::t(crate::msg::lang(), "ag_service_no_reply"))?
 }
 
 /// Verified teacher sessions (student nonce → last accepted counter). Several agents can share
@@ -448,13 +448,11 @@ fn report_bugcheck(engine: &Arc<Engine>) {
     }
     let _ = std::fs::write(&seen, when);
     let text: String = rest.split_whitespace().collect::<Vec<_>>().join(" ");
+    let code = when.chars().take(19).collect::<String>().replace('T', " ");
+    let detail = text.chars().take(260).collect::<String>();
     engine.notify(
         false,
-        format!(
-            "Kompyuter ko'k ekran (BSOD) bilan qayta yuklangan ({}): {}",
-            when.chars().take(19).collect::<String>().replace('T', " "),
-            text.chars().take(260).collect::<String>()
-        ),
+        crate::msg::tf(crate::msg::lang(), "bsod_reboot", &[&code, &detail]),
     );
 }
 
@@ -513,7 +511,7 @@ async fn handle(
             let Some(teacher) = pairing.get() else {
                 return IpcResp::Done {
                     ok: false,
-                    message: "o'qituvchi bilan bog'lanmagan".into(),
+                    message: crate::msg::t(crate::msg::lang(), "not_connected").into(),
                 };
             };
             let cmd = {
@@ -521,7 +519,7 @@ async fn handle(
                 let Some((last_counter, _)) = s.map.get_mut(&student_nonce) else {
                     return IpcResp::Done {
                         ok: false,
-                        message: "o'qituvchi sessiyasi yo'q".into(),
+                        message: crate::msg::t(crate::msg::lang(), "no_teacher_session").into(),
                     };
                 };
                 if counter <= *last_counter
@@ -530,7 +528,7 @@ async fn handle(
                     warn!("rejected privileged command (bad signature or replay)");
                     return IpcResp::Done {
                         ok: false,
-                        message: "imzo noto'g'ri — buyruq rad etildi".into(),
+                        message: crate::msg::t(crate::msg::lang(), "bad_signature").into(),
                     };
                 }
                 *last_counter = counter;
@@ -539,7 +537,7 @@ async fn handle(
                     Err(e) => {
                         return IpcResp::Done {
                             ok: false,
-                            message: format!("noto'g'ri buyruq: {e}"),
+                            message: crate::msg::tf(crate::msg::lang(), "bad_command", &[&e]),
                         }
                     }
                 }
@@ -552,7 +550,7 @@ async fn handle(
                 session.lock().unwrap().map.clear();
                 return IpcResp::Done {
                     ok: true,
-                    message: "Kompyuter o'qituvchidan ajratildi".into(),
+                    message: crate::msg::t(crate::msg::lang(), "disconnected_from_teacher").into(),
                 };
             }
             let e = engine.clone();

@@ -203,7 +203,10 @@ pub fn split_exit(out: &str) -> (i32, String) {
 /// Runs CmdTool with the stored password. Returns what it printed (often nothing).
 fn cmd(args: &[&str]) -> Result<String> {
     let Some(tool) = find_tool() else {
-        bail!("Shadow Defender o'rnatilmagan (CmdTool.exe topilmadi)");
+        bail!(
+            "{}",
+            crate::msg::t(crate::msg::lang(), "shield_sd_cmd_missing")
+        );
     };
     let mut all = vec![arg_with_value("/pwd", &password())];
     all.extend(args.iter().map(|a| {
@@ -215,10 +218,15 @@ fn cmd(args: &[&str]) -> Result<String> {
     }));
     let (code, out) = run_tool(&tool, &all)?;
     if code != 0 {
+        let arg = args.first().copied().unwrap_or("");
+        let tail = sh::tail(&out, 2);
         bail!(
-            "Shadow Defender buyrug'i bajarilmadi ({}, kod {code}) — parol to'g'rimi? {}",
-            args.first().copied().unwrap_or(""),
-            sh::tail(&out, 2)
+            "{}",
+            crate::msg::tf(
+                crate::msg::lang(),
+                "shield_sd_cmd_failed",
+                &[&arg, &code, &tail],
+            )
         );
     }
     Ok(out)
@@ -230,10 +238,7 @@ impl Backend for ShadowDefender {
             return Probe {
                 state: FreezeState::Unsupported,
                 usage: None,
-                note: Some(
-                    "Shadow Defender o'rnatilmagan — uni shu kompyuterga o'rnating (shadowdefender.com)"
-                        .into(),
-                ),
+                note: Some(crate::msg::t(crate::msg::lang(), "shield_sd_missing_note").into()),
             };
         }
         let saved = read_state();
@@ -260,8 +265,17 @@ impl Backend for ShadowDefender {
         // Say what the program answered, so a wrong guess is visible in the teacher.
         let note = match (&err, raw.is_empty()) {
             (Some(e), _) => Some(e.clone()),
-            (None, true) => Some("Shadow Defender javob bermadi (holat taxminiy)".into()),
-            (None, false) => Some(format!("Shadow Defender: {}", sh::tail(&raw, 3))),
+            (None, true) => {
+                Some(crate::msg::t(crate::msg::lang(), "shield_sd_no_answer_note").into())
+            }
+            (None, false) => {
+                let tail = sh::tail(&raw, 3);
+                Some(crate::msg::tf(
+                    crate::msg::lang(),
+                    "shield_sd_answer_note",
+                    &[&tail],
+                ))
+            }
         };
         Probe {
             state,
@@ -275,12 +289,12 @@ impl Backend for ShadowDefender {
         match cmd(&[&drive, "/now"]) {
             Ok(_) => {
                 write_state("on");
-                Ok("Shadow Defender yoqildi — himoya darhol ishlaydi".into())
+                Ok(crate::msg::t(crate::msg::lang(), "shield_sd_enabled_now").into())
             }
             Err(_) => {
                 cmd(&[&drive])?;
                 write_state("on-pending");
-                Ok("Shadow Defender yoqildi — qayta yuklash kerak".into())
+                Ok(crate::msg::t(crate::msg::lang(), "shield_sd_enabled_reboot").into())
             }
         }
     }
@@ -288,7 +302,7 @@ impl Backend for ShadowDefender {
     fn disable(&self) -> Result<String> {
         cmd(&[&format!("/exit:{}", system_drive_letter())])?;
         write_state("off-pending");
-        Ok("Shadow Defender o'chirildi — qayta yuklash kerak".into())
+        Ok(crate::msg::t(crate::msg::lang(), "shield_sd_disabled").into())
     }
 
     fn commit_file(&self, path: &Path) -> Result<()> {
@@ -299,7 +313,11 @@ impl Backend for ShadowDefender {
     /// Shadow Defender's own exclusion list can't be set from outside: the service commits
     /// the listed paths every few minutes instead (see `Shield::reconcile`).
     fn set_persistent(&self, new: &[String], _old: &[String]) -> Result<String> {
-        Ok(format!("{} ta fayl/papka doim saqlanadi", new.len()))
+        Ok(crate::msg::tf(
+            crate::msg::lang(),
+            "shield_kept_count",
+            &[&new.len()],
+        ))
     }
 
     fn mount_persistent(&self, _folders: &[String]) {

@@ -43,6 +43,7 @@ use tracing::{info, warn};
 
 use chat_supervisor::SharedChat;
 use overlay_supervisor::*;
+pub(crate) use session::power_key;
 use session::*;
 use tasks::*;
 use vimora_core::{
@@ -198,7 +199,7 @@ async fn probe_ui() {
         let _ = child.kill().await;
         warn!("graphics backend {r} does not work on this PC");
     }
-    report_fault("Bu kompyuterda oynalarni chizib bo'lmadi (grafik drayver?) — qulf ekrani va xabarlar ishlamasligi mumkin");
+    report_fault(crate::msg::t(crate::msg::lang(), "ag_no_graphics"));
 }
 
 /// Runs a background task and starts it again if it ever panics or returns: no helper may

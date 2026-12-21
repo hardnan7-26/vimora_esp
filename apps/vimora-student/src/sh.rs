@@ -34,7 +34,7 @@ pub fn decode(bytes: &[u8]) -> String {
 pub fn run_code(prog: &str, args: &[&str]) -> Result<(Option<i32>, String)> {
     let out: Output = quiet(Command::new(prog).args(args))
         .output()
-        .with_context(|| format!("{prog} topilmadi"))?;
+        .with_context(|| crate::msg::tf(crate::msg::lang(), "ag_sh_not_found", &[&prog]))?;
     let mut text = decode(&out.stdout);
     text.push('\n');
     text.push_str(&decode(&out.stderr));
@@ -45,7 +45,7 @@ pub fn run_code(prog: &str, args: &[&str]) -> Result<(Option<i32>, String)> {
 pub fn run(prog: &str, args: &[&str]) -> Result<(bool, String)> {
     let out: Output = quiet(Command::new(prog).args(args))
         .output()
-        .with_context(|| format!("{prog} topilmadi"))?;
+        .with_context(|| crate::msg::tf(crate::msg::lang(), "ag_sh_not_found", &[&prog]))?;
     let mut text = decode(&out.stdout);
     let err = decode(&out.stderr);
     if !err.trim().is_empty() {
@@ -61,7 +61,11 @@ pub fn run_ok(prog: &str, args: &[&str]) -> Result<String> {
     if ok {
         Ok(text)
     } else {
-        anyhow::bail!("{prog} xato: {}", tail(&text, 4))
+        let tail = tail(&text, 4);
+        anyhow::bail!(
+            "{}",
+            crate::msg::tf(crate::msg::lang(), "ag_sh_failed", &[&prog, &tail])
+        )
     }
 }
 
@@ -122,7 +126,7 @@ pub fn restart_soon() -> Result<()> {
             "/t",
             "10",
             "/c",
-            "VIMORA: kompyuter qayta yuklanmoqda",
+            crate::msg::t(crate::msg::lang(), "ag_sh_reboot_notice"),
         ],
     )?;
     #[cfg(not(windows))]

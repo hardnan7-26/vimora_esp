@@ -162,7 +162,7 @@ pub(super) async fn session(
     *ctx.uplink.lock().unwrap() = Some(tx.clone());
     if super::TAMPERED.swap(false, std::sync::atomic::Ordering::Relaxed) {
         let _ = tx.try_send(StudentMsg::Alert {
-            text: "VIMORA jarayoni to'xtatilgan edi va qayta ishga tushirildi".into(),
+            text: crate::msg::t(crate::msg::lang(), "ag_tamper_restart").into(),
         });
     }
     // The battery for the teacher's card: now, then whenever it changes (checked every 20 s).
@@ -466,25 +466,31 @@ pub(super) async fn handle_command(
             state.lock().unwrap().allow_apps = list;
             save_apps(state);
             Some(Ok(if n == 0 {
-                "dasturlar: oq ro'yxat o'chirildi".to_string()
+                crate::msg::t(crate::msg::lang(), "ag_allow_cleared").to_string()
             } else if cfg!(windows) {
-                format!("faqat {n} ta dasturga ruxsat")
+                crate::msg::tf(crate::msg::lang(), "ag_allow_only_n", &[&n])
             } else {
-                "oq ro'yxat faqat Windows'da ishlaydi".to_string()
+                crate::msg::t(crate::msg::lang(), "ag_allow_windows_only").to_string()
             }))
         }
         Command::SetAppBlocklist(list) => {
             let n = list.len();
             state.lock().unwrap().apps = list;
             save_apps(state);
-            Some(Ok(format!("{n} ta dastur bloklandi")))
+            Some(Ok(crate::msg::tf(
+                crate::msg::lang(),
+                "ag_blocked_n",
+                &[&n],
+            )))
         }
         Command::SetNetPolicy(_) => Some(Err(anyhow::anyhow!(
-            "eski o'qituvchi versiyasi: o'qituvchini yangilang"
+            "{}",
+            crate::msg::t(crate::msg::lang(), "ag_old_teacher_version")
         ))),
-        Command::Message { text, .. } => {
-            Some(chat_supervisor::deliver(ctx, &text).map(|_| "xabar yetkazildi".into()))
-        }
+        Command::Message { text, .. } => Some(
+            chat_supervisor::deliver(ctx, &text)
+                .map(|_| crate::msg::t(crate::msg::lang(), "ag_chat_delivered").into()),
+        ),
         Command::ChatEnd => {
             chat_supervisor::end(ctx);
             None
@@ -530,12 +536,15 @@ pub(super) async fn handle_command(
             let res = tokio::task::spawn_blocking(move || system::open_url(&u))
                 .await
                 .unwrap_or_else(|e| Err(anyhow::anyhow!("{e}")));
-            Some(res.map(|_| format!("ochildi: {url}")))
+            Some(res.map(|_| crate::msg::tf(crate::msg::lang(), "ag_open_url", &[&url])))
         }
-        Command::Run { program, args } => {
-            Some(system::run_program(&program, &args).map(|_| format!("ishga tushdi: {program}")))
-        }
-        Command::Power(a) => Some(system::power(a).map(|_| format!("{a:?}"))),
+        Command::Run { program, args } => Some(
+            system::run_program(&program, &args)
+                .map(|_| crate::msg::tf(crate::msg::lang(), "ag_program_started", &[&program])),
+        ),
+        Command::Power(a) => Some(
+            system::power(a).map(|_| crate::msg::t(crate::msg::lang(), power_key(a)).to_string()),
+        ),
         Command::InstallUpdate {
             name,
             data,
@@ -546,8 +555,21 @@ pub(super) async fn handle_command(
             tokio::task::spawn_blocking(move || system::save_file(&name, &data))
                 .await
                 .unwrap()
-                .map(|p| format!("saqlandi: {}", p.display())),
+                .map(|p| {
+                    let path = p.display().to_string();
+                    crate::msg::tf(crate::msg::lang(), "ag_file_saved", &[&path])
+                }),
         ),
+    }
+}
+
+/// Table key for the result the teacher reads after a power action was carried out.
+/// Shared with `privileged.rs`, which runs the same actions in the service.
+pub(crate) fn power_key(a: vimora_core::PowerAction) -> &'static str {
+    match a {
+        vimora_core::PowerAction::Shutdown => "ag_power_shutdown",
+        vimora_core::PowerAction::Restart => "ag_power_restart",
+        vimora_core::PowerAction::Logoff => "ag_power_logoff",
     }
 }
 
@@ -564,7 +586,9 @@ async fn install_from_teacher(
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .filter(|n| !n.is_empty())
-        .ok_or_else(|| anyhow::anyhow!("fayl nomi noto'g'ri"))?;
+        .ok_or_else(|| {
+            anyhow::anyhow!("{}", crate::msg::t(crate::msg::lang(), "ag_bad_file_name"))
+        })?;
     let dir = std::env::temp_dir().join("vimora-lan-update");
     let path = dir.join(&name);
     let p2 = path.clone();
@@ -583,7 +607,10 @@ async fn install_from_teacher(
     match res? {
         IpcResp::Done { ok: true, message } => Ok(message),
         IpcResp::Done { ok: false, message } => Err(anyhow::anyhow!(message)),
-        _ => Err(anyhow::anyhow!("VIMORA xizmati noto'g'ri javob berdi")),
+        _ => Err(anyhow::anyhow!(
+            "{}",
+            crate::msg::t(crate::msg::lang(), "ag_service_bad_reply")
+        )),
     }
 }
 
@@ -613,7 +640,7 @@ pub(super) async fn privileged(
     if cmd == PrivCommand::Power(PowerAction::Logoff) {
         verify_locally(ctx, counter, &payload, &sig)?;
         system::power(PowerAction::Logoff)?;
-        return Ok("seansdan chiqarilmoqda".into());
+        return Ok(crate::msg::t(crate::msg::lang(), power_key(PowerAction::Logoff)).into());
     }
     let student_nonce = ctx.session.lock().unwrap().0.clone();
     // The service may be starting again (it is restarted within a second or two when it was
@@ -628,7 +655,7 @@ pub(super) async fn privileged(
         })
         .await;
         // The service restarted and forgot this session: tell it again and go on.
-        if matches!(&reply, Ok(IpcResp::Done { ok: false, message }) if message == "o'qituvchi sessiyasi yo'q")
+        if matches!(&reply, Ok(IpcResp::Done { ok: false, message }) if message == crate::msg::t(crate::msg::lang(), "no_teacher_session"))
         {
             let saved = HANDSHAKE.lock().unwrap().clone();
             if let Some((teacher_key, student_nonce, teacher_nonce, sig)) = saved {
@@ -651,7 +678,10 @@ pub(super) async fn privileged(
     let res = match reply {
         Ok(IpcResp::Done { ok: true, message }) => Ok(message),
         Ok(IpcResp::Done { ok: false, message }) => Err(anyhow::anyhow!(message)),
-        Ok(_) => Err(anyhow::anyhow!("VIMORA xizmati noto'g'ri javob berdi")),
+        Ok(_) => Err(anyhow::anyhow!(
+            "{}",
+            crate::msg::t(crate::msg::lang(), "ag_service_bad_reply")
+        )),
         Err(e) => {
             // No service: run here (works only if the agent itself has the rights).
             verify_locally(ctx, counter, &payload, &sig)?;
@@ -660,7 +690,15 @@ pub(super) async fn privileged(
                 .await?
                 .map_err(|err| {
                     // The service's problem first (the list in the teacher cuts long lines).
-                    anyhow::anyhow!("VIMORA xizmatiga ulanib bo'lmadi: {e:#} — bu kompyuterda bajarilganda: {err:#}")
+                    let (svc, here) = (format!("{e:#}"), format!("{err:#}"));
+                    anyhow::anyhow!(
+                        "{}",
+                        crate::msg::tf(
+                            crate::msg::lang(),
+                            "ag_service_unreachable",
+                            &[&svc, &here]
+                        )
+                    )
                 })
         }
     };
@@ -676,7 +714,7 @@ pub(super) async fn privileged(
         crate::config::set_released(true);
         *ctx.pin.lock().unwrap() = None;
         *UNPAIRED.lock().unwrap() = true;
-        return Ok("Kompyuter o'qituvchidan ajratildi".into());
+        return Ok(crate::msg::t(crate::msg::lang(), "disconnected_from_teacher").into());
     }
     if res.is_ok() && matches!(cmd, PrivCommand::ListChanges | PrivCommand::CommitPaths(_)) {
         // The overlay content changed: report it to the teacher.
@@ -706,11 +744,11 @@ pub(super) async fn privileged(
 
 pub(super) fn verify_locally(ctx: &Ctx, counter: u64, payload: &[u8], sig: &[u8]) -> Result<()> {
     let Some(key) = *ctx.pin.lock().unwrap() else {
-        bail!("kompyuter hali o'qituvchiga bog'lanmagan");
+        bail!("{}", crate::msg::t(crate::msg::lang(), "ag_not_paired_yet"));
     };
     let mut s = ctx.session.lock().unwrap();
     if counter <= s.1 || !auth::verify_priv(&key, &s.0, counter, payload, sig) {
-        bail!("imzo noto'g'ri — buyruq rad etildi");
+        bail!("{}", crate::msg::t(crate::msg::lang(), "bad_signature"));
     }
     s.1 = counter;
     Ok(())

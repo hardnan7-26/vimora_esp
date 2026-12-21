@@ -101,14 +101,28 @@ pub fn kill(pid: u32) -> anyhow::Result<String> {
     let mut sys = System::new();
     let spid = sysinfo::Pid::from_u32(pid);
     sys.refresh_processes(ProcessesToUpdate::Some(&[spid]), true);
-    let p = sys
-        .process(spid)
-        .ok_or_else(|| anyhow::anyhow!("jarayon topilmadi (PID {pid})"))?;
+    let p = sys.process(spid).ok_or_else(|| {
+        anyhow::anyhow!(
+            "{}",
+            crate::msg::tf(crate::msg::lang(), "tool_sysmon_not_found", &[&pid])
+        )
+    })?;
     let name = p.name().to_string_lossy().into_owned();
     if !p.kill() {
-        anyhow::bail!("{name} (PID {pid}) ni yopib bo'lmadi: huquq yetmaydi");
+        anyhow::bail!(
+            "{}",
+            crate::msg::tf(
+                crate::msg::lang(),
+                "tool_sysmon_kill_denied",
+                &[&name, &pid]
+            )
+        );
     }
-    Ok(format!("{name} (PID {pid}) yopildi"))
+    Ok(crate::msg::tf(
+        crate::msg::lang(),
+        "tool_sysmon_killed",
+        &[&name, &pid],
+    ))
 }
 
 /// Real disks only (Linux lists many pseudo mounts).

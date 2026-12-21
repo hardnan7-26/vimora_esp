@@ -12,17 +12,22 @@ const PUBLIC: &str = "1.0.0.0-9.255.255.255,11.0.0.0-126.255.255.255,128.0.0.0-1
 
 pub fn apply(internet_off: bool, ports: &[u16]) -> Result<String> {
     imp::apply(internet_off, ports)?;
+    let lang = crate::msg::lang();
     let mut parts = vec![];
     if internet_off {
-        parts.push("internet o'chirildi (mahalliy tarmoq ishlaydi)".to_string());
+        parts.push(crate::msg::t(lang, "tool_fw_internet_off").to_string());
     }
     if !ports.is_empty() {
-        parts.push(format!("{} ta port yopildi", ports.len()));
+        parts.push(crate::msg::tf(
+            lang,
+            "tool_fw_ports_closed",
+            &[&ports.len()],
+        ));
     }
     Ok(if parts.is_empty() {
-        "Tarmoq: cheklov yo'q".into()
+        crate::msg::t(lang, "tool_fw_no_limit").into()
     } else {
-        format!("Tarmoq: {}", parts.join(", "))
+        crate::msg::tf(lang, "tool_fw_limit", &[&parts.join(", ")])
     })
 }
 

@@ -13,6 +13,10 @@
 //! can make the computers install anything — not a changed GitHub release, not a fake teacher on
 //! the network. Files are found by their name pattern, so later renames of versions keep working.
 
+pub mod i18n;
+
+pub use i18n::{is_offline_error, set_lang, t, tf};
+
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -56,7 +60,7 @@ pub fn verify_sums(sums: &[u8], sig_hex: &str) -> Result<()> {
     use ed25519_dalek::{Signature, VerifyingKey};
     let sig = unhex(sig_hex)
         .and_then(|b| Signature::from_slice(&b).ok())
-        .context("imzo fayli buzilgan")?;
+        .context(t("imzo fayli buzilgan"))?;
     let msg = signed_message(sums);
     let ok = RELEASE_KEYS.iter().any(|k| {
         unhex(k)
@@ -65,7 +69,7 @@ pub fn verify_sums(sums: &[u8], sig_hex: &str) -> Result<()> {
             .is_some_and(|vk| vk.verify_strict(&msg, &sig).is_ok())
     });
     if !ok {
-        bail!("yangilanish imzosi noto'g'ri — o'rnatilmaydi");
+        bail!("{}", t("yangilanish imzosi noto'g'ri — o'rnatilmaydi"));
     }
     Ok(())
 }
@@ -239,7 +243,7 @@ fn latest_page() -> Result<Release> {
         .rsplit_once("/releases/tag/")
         .map(|x| x.1)
         .filter(|t| !t.is_empty())
-        .context("so'nggi reliz topilmadi")?
+        .context(t("so'nggi reliz topilmadi"))?
         .to_string();
     let v = tag.trim_start_matches('v').to_string();
     let base = format!("https://github.com/{REPO}/releases/download/{tag}");
@@ -268,11 +272,11 @@ fn latest_api() -> Result<Release> {
         .get(&url)
         .set("Accept", "application/vnd.github+json")
         .call()
-        .context("GitHub bilan bog'lanib bo'lmadi")?
+        .context(t("GitHub bilan bog'lanib bo'lmadi"))?
         .into_string()?;
-    let r: GhRelease = serde_json::from_str(&body).context("GitHub javobi tushunarsiz")?;
+    let r: GhRelease = serde_json::from_str(&body).context(t("GitHub javobi tushunarsiz"))?;
     if r.draft || r.prerelease {
-        bail!("so'nggi reliz hali tayyor emas");
+        bail!("{}", t("so'nggi reliz hali tayyor emas"));
     }
     Ok(Release {
         version: r.tag_name.trim_start_matches('v').to_string(),
@@ -334,17 +338,16 @@ impl Release {
 }
 
 fn fetch(url: &str, progress: &dyn Fn(u64, u64), total: u64) -> Result<Vec<u8>> {
-    let resp = agent()
-        .get(url)
-        .call()
-        .context("yuklab olib bo'lmadi (internet yoki GitHub javob bermadi)")?;
+    let resp = agent().get(url).call().context(t(
+        "yuklab olib bo'lmadi (internet yoki GitHub javob bermadi)",
+    ))?;
     let mut reader = resp.into_reader().take(MAX_DOWNLOAD);
     let mut out = Vec::with_capacity(total as usize);
     let mut buf = [0u8; 64 * 1024];
     loop {
-        let n = reader
-            .read(&mut buf)
-            .context("yuklab olish to'xtab qoldi: 20 soniya davomida ma'lumot kelmadi")?;
+        let n = reader.read(&mut buf).context(t(
+            "yuklab olish to'xtab qoldi: 20 soniya davomida ma'lumot kelmadi",
+        ))?;
         if n == 0 {
             break;
         }
@@ -357,8 +360,8 @@ fn fetch(url: &str, progress: &dyn Fn(u64, u64), total: u64) -> Result<Vec<u8>> 
 /// A release's signed list of files: `SHA256SUMS` and its signature, checked.
 pub fn signed_sums(rel: &Release) -> Result<(String, String)> {
     let find = |n: &str| rel.assets.iter().find(|a| a.name == n);
-    let sums = find("SHA256SUMS").context("relizda SHA256SUMS yo'q")?;
-    let sig = find("SHA256SUMS.sig").context("relizda imzo (SHA256SUMS.sig) yo'q")?;
+    let sums = find("SHA256SUMS").context(t("relizda SHA256SUMS yo'q"))?;
+    let sig = find("SHA256SUMS.sig").context(t("relizda imzo (SHA256SUMS.sig) yo'q"))?;
     let sums = fetch(&sums.url, &|_, _| {}, sums.size)?;
     let sig = String::from_utf8(fetch(&sig.url, &|_, _| {}, sig.size)?)?;
     verify_sums(&sums, &sig)?;
@@ -403,13 +406,13 @@ pub fn download_target(
 ) -> Result<Package> {
     let (sums, sig) = signed_sums(rel)?;
     let (name, want) =
-        pick_target(&sums, target).context("imzolangan ro'yxatda o'rnatuvchi topilmadi")?;
+        pick_target(&sums, target).context(t("imzolangan ro'yxatda o'rnatuvchi topilmadi"))?;
     let base = rel
         .assets
         .iter()
         .find(|a| a.name == "SHA256SUMS")
         .map(|a| a.url.trim_end_matches("SHA256SUMS").to_string())
-        .context("relizda SHA256SUMS yo'q")?;
+        .context(t("relizda SHA256SUMS yo'q"))?;
     let size = rel
         .assets
         .iter()
@@ -417,7 +420,7 @@ pub fn download_target(
         .map_or(0, |a| a.size);
     let data = fetch(&format!("{base}{name}"), progress, size)?;
     if sha256_hex(&data) != want {
-        bail!("fayl buzilgan (SHA-256 mos kelmadi)");
+        bail!("{}", t("fayl buzilgan (SHA-256 mos kelmadi)"));
     }
     let path = save(dir, &name, &data)?;
     Ok(Package {
@@ -440,11 +443,11 @@ pub fn verify_package(name: &str, data: &[u8], sums: &str, sig: &str) -> Result<
             let (hash, n) = (it.next()?, it.next()?);
             (n.trim_start_matches('*') == name).then(|| hash.to_lowercase())
         })
-        .context("fayl imzolangan ro'yxatda yo'q")?;
+        .context(t("fayl imzolangan ro'yxatda yo'q"))?;
     if sha256_hex(data) != want {
-        bail!("fayl buzilgan (SHA-256 mos kelmadi)");
+        bail!("{}", t("fayl buzilgan (SHA-256 mos kelmadi)"));
     }
-    let v = version_in_name(name).context("fayl nomida versiya yo'q")?;
+    let v = version_in_name(name).context(t("fayl nomida versiya yo'q"))?;
     Ok(v)
 }
 
@@ -463,7 +466,7 @@ pub fn save(dir: &Path, name: &str, data: &[u8]) -> Result<PathBuf> {
         .unwrap_or(0);
     let alt = dir.join(format!("{stamp}-{name}"));
     std::fs::write(&alt, data)
-        .with_context(|| format!("yangilanish faylini saqlab bo'lmadi: {}", alt.display()))?;
+        .with_context(|| tf("yangilanish faylini saqlab bo'lmadi: {}", &[&alt.display()]))?;
     Ok(alt)
 }
 
@@ -504,7 +507,7 @@ pub fn install_teacher(path: &Path) -> Result<()> {
                 "/COMPONENTS=teacher",
             ])
             .spawn()
-            .context("o'rnatuvchini ishga tushirib bo'lmadi")?;
+            .context(t("o'rnatuvchini ishga tushirib bo'lmadi"))?;
         Ok(())
     }
     #[cfg(not(windows))]
@@ -513,9 +516,9 @@ pub fn install_teacher(path: &Path) -> Result<()> {
             .args(["apt-get", "install", "-y", "--reinstall"])
             .arg(path)
             .status()
-            .context("pkexec topilmadi")?;
+            .context(t("pkexec topilmadi"))?;
         if !st.success() {
-            bail!("o'rnatish bekor qilindi yoki xato bilan tugadi");
+            bail!("{}", t("o'rnatish bekor qilindi yoki xato bilan tugadi"));
         }
         Ok(())
     }
@@ -573,7 +576,7 @@ fn windows_install(path: &Path, file: &str) -> Result<()> {
     ];
     let dir = path
         .parent()
-        .context("yangilanish papkasi yo'q")?
+        .context(t("yangilanish papkasi yo'q"))?
         .to_path_buf();
     let result = dir.join("install-result.txt");
     // An old result must not pass for this one; when it cannot be deleted, empty it.
@@ -699,8 +702,11 @@ fn windows_install(path: &Path, file: &str) -> Result<()> {
     }
     tracing::warn!("update: {}", errors.join("; "));
     bail!(
-        "o'rnatuvchini ishga tushirib bo'lmadi ({})",
-        errors.join("; ")
+        "{}",
+        tf(
+            "o'rnatuvchini ishga tushirib bo'lmadi ({})",
+            &[&errors.join("; ")]
+        )
     )
 }
 
@@ -716,16 +722,14 @@ fn run(cmd: &str, args: &[&str]) -> Result<()> {
     let out = std::process::Command::new(cmd)
         .args(args)
         .output()
-        .with_context(|| format!("{cmd} ishga tushmadi"))?;
+        .with_context(|| t("{cmd} ishga tushmadi").replace("{cmd}", cmd))?;
     if !out.status.success() {
-        bail!(
-            "{cmd}: {}",
-            String::from_utf8_lossy(&out.stderr)
-                .trim()
-                .chars()
-                .take(200)
-                .collect::<String>()
-        );
+        let err = String::from_utf8_lossy(&out.stderr)
+            .trim()
+            .chars()
+            .take(200)
+            .collect::<String>();
+        bail!("{}", tf("{cmd}: {}", &[&err]).replace("{cmd}", cmd));
     }
     Ok(())
 }

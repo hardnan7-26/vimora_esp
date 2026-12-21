@@ -144,11 +144,17 @@ fn uwf(args: &[&str]) -> Result<String> {
         .lines()
         .map(str::trim)
         .find(|l| !l.is_empty())
-        .unwrap_or("xato")
+        .unwrap_or(crate::msg::t(
+            crate::msg::lang(),
+            "shield_uwf_unknown_error",
+        ))
         .chars()
         .take(120)
         .collect();
-    bail!("UWF: {first}")
+    bail!(
+        "{}",
+        crate::msg::tf(crate::msg::lang(), "shield_uwf_error", &[&first])
+    )
 }
 
 fn system_drive() -> String {
@@ -346,9 +352,9 @@ impl Backend for Uwf {
                 },
                 usage: None,
                 note: Some(if pending {
-                    "UWF o'rnatildi — qayta yuklash kerak".into()
+                    crate::msg::t(crate::msg::lang(), "shield_uwf_note_pending").into()
                 } else {
-                    "UWF yo'q: Windows 10/11 Education yoki Enterprise kerak (Muzlatish yoqilsa, VIMORA o'zi o'rnatadi)".into()
+                    crate::msg::t(crate::msg::lang(), "shield_uwf_note_missing").into()
                 }),
             };
         };
@@ -388,11 +394,14 @@ impl Backend for Uwf {
             // 0 = done, 3010 = done, restart needed.
             if matches!(code, Some(0) | Some(3010)) {
                 sh::restart_soon()?;
-                return Ok("UWF komponenti o'rnatildi — kompyuter qayta yuklanadi, keyin muzlatish o'zi sozlanadi".into());
+                return Ok(
+                    crate::msg::t(crate::msg::lang(), "shield_uwf_installed_restart").into(),
+                );
             }
+            let tail = sh::tail(&out, 2);
             bail!(
-                "bu Windows nashrida UWF yo'q (Education yoki Enterprise kerak): {}",
-                sh::tail(&out, 2)
+                "{}",
+                crate::msg::tf(crate::msg::lang(), "shield_uwf_missing_windows", &[&tail],)
             );
         };
         self.prepare_windows();
@@ -412,18 +421,23 @@ impl Backend for Uwf {
             }
         }
         self.add_exclusions(persistent);
-        Ok(format!(
-            "Muzlatish (UWF) yoqildi — qayta yuklash kerak: {}",
-            drives.join(", ")
+        let list = drives.join(", ");
+        Ok(crate::msg::tf(
+            crate::msg::lang(),
+            "shield_uwf_enabled",
+            &[&list],
         ))
     }
 
     fn disable(&self) -> Result<String> {
         if self.config().is_none() {
-            bail!("UWF o'rnatilmagan");
+            bail!(
+                "{}",
+                crate::msg::t(crate::msg::lang(), "shield_uwf_not_installed")
+            );
         }
         uwf(&["filter", "disable"])?;
-        Ok("Muzlatish (UWF) o'chirildi — qayta yuklash kerak".into())
+        Ok(crate::msg::t(crate::msg::lang(), "shield_uwf_disabled").into())
     }
 
     fn commit_file(&self, path: &Path) -> Result<()> {
@@ -466,7 +480,14 @@ impl Backend for Uwf {
             }
         }
         if ok == 0 && failed > 0 {
-            bail!("{} dagi fayllarni saqlab bo'lmadi: {why}", path.display());
+            bail!(
+                "{}",
+                crate::msg::tf(
+                    crate::msg::lang(),
+                    "shield_uwf_commit_path_failed",
+                    &[&path.display(), &why],
+                )
+            );
         }
         Ok(())
     }
@@ -478,7 +499,10 @@ impl Backend for Uwf {
 
     fn set_persistent(&self, new: &[String], old: &[String]) -> Result<String> {
         if self.config().is_none() {
-            bail!("UWF o'rnatilmagan");
+            bail!(
+                "{}",
+                crate::msg::t(crate::msg::lang(), "shield_uwf_not_installed")
+            );
         }
         for f in old.iter().filter(|f| !new.contains(f)) {
             let _ = uwf(&["file", "remove-exclusion", f]);
@@ -503,9 +527,20 @@ impl Backend for Uwf {
             }
         }
         if failed > 0 {
-            bail!("{failed} ta yo'lni saqlanadiganlar ro'yxatiga qo'shib bo'lmadi ({why})");
+            bail!(
+                "{}",
+                crate::msg::tf(
+                    crate::msg::lang(),
+                    "shield_uwf_persistent_add_failed",
+                    &[&failed, &why],
+                )
+            );
         }
-        Ok(format!("{} ta fayl/papka doim saqlanadi", new.len()))
+        Ok(crate::msg::tf(
+            crate::msg::lang(),
+            "shield_kept_count",
+            &[&new.len()],
+        ))
     }
 
     fn persist(&self, name: &str, contents: &str) -> Result<()> {

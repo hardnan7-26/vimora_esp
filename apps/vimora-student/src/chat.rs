@@ -67,7 +67,7 @@ pub fn run() -> anyhow::Result<()> {
     let inbox: Arc<Mutex<Inbox>> = Arc::default();
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("VIMORA — xabarlar")
+            .with_title(crate::i18n::at(crate::layout::language(), "chat.title"))
             .with_icon(crate::smallwin::icon())
             .with_decorations(false)
             .with_always_on_top()
